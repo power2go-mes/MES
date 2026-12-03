@@ -613,11 +613,7 @@ export const InventoryView: React.FC = () => {
   const getBatteryDisplayStatus = (battery: BatteryUnit, assignedRack?: any) => {
     const issuedStatus = getIssuedDisplayStatus(battery);
     if (issuedStatus) return issuedStatus;
-    const warehouseStatus = warehouseEntityStatuses[`BATTERY:${battery.id}`];
-    const normalizedWarehouseStatus = warehouseStatus ? String(warehouseStatus).toUpperCase() : '';
-    if (normalizedWarehouseStatus) return normalizedWarehouseStatus;
-
-    // If this battery pack is installed inside a rack, check if that rack is in a warehouse!
+    // An installed pack follows its rack's current warehouse location.
     const rackObj = assignedRack || racks.find(rack => (rack.batteryIds || []).includes(battery.id));
     if (rackObj) {
       const rackWarehouseStatus = warehouseEntityStatuses[`RACK:${rackObj.id}`];
@@ -627,6 +623,10 @@ export const InventoryView: React.FC = () => {
       if (rackRawLoc.includes('KARACHI')) return 'KARACHI_WAREHOUSE';
       if (rackRawLoc.includes('LAHORE')) return 'LAHORE_WAREHOUSE';
     }
+
+    const warehouseStatus = warehouseEntityStatuses[`BATTERY:${battery.id}`];
+    const normalizedWarehouseStatus = warehouseStatus ? String(warehouseStatus).toUpperCase() : '';
+    if (normalizedWarehouseStatus) return normalizedWarehouseStatus;
 
     const lifecycleStatus = String(battery.lifecycleStatus || battery.status || '').toUpperCase();
     if (['RELEASED', 'DISPATCHED', 'FINISHED'].includes(lifecycleStatus)) return 'IN_STOCK';
@@ -1257,6 +1257,7 @@ export const InventoryView: React.FC = () => {
                   <th className="px-5 py-3">Serial Number</th>
                   <th className="px-5 py-3">Manufacturer</th>
                   <th className="px-5 py-3">Assigned Battery</th>
+                  <th className="px-5 py-3">Date Added</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right font-sans">QR / Trace</th>
                 </tr>
@@ -1285,6 +1286,7 @@ export const InventoryView: React.FC = () => {
                       <td className="px-5 py-3.5"><span className="inline-flex items-center gap-1 font-bold text-slate-900">{b.serialNumber}<CopyToClipboardButton value={b.serialNumber} label="Copy BMS serial number" /></span></td>
                       <td className="px-5 py-3.5 text-slate-700 font-sans">{b.manufacturer || 'N/A'}</td>
                       <td className="px-5 py-3.5 text-emerald-700 font-sans">{assignedBatterySerial}</td>
+                      <td className="px-5 py-3.5 text-slate-600 font-sans whitespace-nowrap">{(b.createdAt || (b as any).created_at) ? new Date(b.createdAt || (b as any).created_at).toLocaleDateString() : '-'}</td>
                       <td className="px-5 py-3.5 font-sans">
                         <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(getBmsDisplayStatus(b))}`}>
                           {formatEntityStatus(getBmsDisplayStatus(b))}
@@ -1400,6 +1402,7 @@ export const InventoryView: React.FC = () => {
                   </th>
                   <th className="px-5 py-3">Serial Number</th>
                   <th className="px-5 py-3">Manufacturer</th>
+                  <th className="px-5 py-3">Date Added</th>
                   <th className="px-5 py-3">Assigned Battery</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right font-sans">QR / Actions</th>
@@ -1428,6 +1431,7 @@ export const InventoryView: React.FC = () => {
                       </td>
                       <td className="px-5 py-3.5"><span className="inline-flex items-center gap-1 font-bold text-slate-900">{b.serialNumber}<CopyToClipboardButton value={b.serialNumber} label="Copy BMU serial number" /></span></td>
                       <td className="px-5 py-3.5 text-slate-600 font-sans">{b.manufacturer || 'N/A'}</td>
+                      <td className="px-5 py-3.5 text-slate-600 font-sans">{(b.createdAt || (b as any).created_at) ? new Date(b.createdAt || (b as any).created_at).toLocaleDateString() : '—'}</td>
                       <td className="px-5 py-3.5 text-emerald-700 font-sans">{assignedBatterySerial}</td>
                       <td className="px-5 py-3.5 font-sans"><span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(getBmuDisplayStatus(b))}`}>{formatEntityStatus(getBmuDisplayStatus(b))}</span></td>
                       <td className="px-5 py-3.5 text-right font-sans space-x-1">
@@ -1497,6 +1501,7 @@ export const InventoryView: React.FC = () => {
                   <th className="px-5 py-3">Module Serial</th>
                   <th className="px-5 py-3">Assigned Battery</th>
                   <th className="px-5 py-3">Cells Count</th>
+                  <th className="px-5 py-3">Date Added</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right font-sans">QR / Trace</th>
                 </tr>
@@ -1533,6 +1538,7 @@ export const InventoryView: React.FC = () => {
                       <td className="px-5 py-3.5"><span className="inline-flex items-center gap-1 font-bold text-slate-900">{m.serialNumber}<CopyToClipboardButton value={m.serialNumber} label="Copy module serial number" /></span></td>
                       <td className="px-5 py-3.5 text-slate-600">{m.assignedBatterySerial || 'Not assigned'}</td>
                       <td className="px-5 py-3.5 font-bold text-slate-800">{m.cells?.length ?? 0} cells</td>
+                      <td className="px-5 py-3.5 text-slate-600 font-sans whitespace-nowrap">{(m.createdAt || (m as any).created_at) ? new Date(m.createdAt || (m as any).created_at).toLocaleDateString() : '-'}</td>
                       <td className="px-5 py-3.5 font-sans">
                         <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(getModuleDisplayStatus(m))}`}>
                           {getModuleDisplayStatus(m)}
@@ -1654,6 +1660,7 @@ export const InventoryView: React.FC = () => {
                   <th className="px-5 py-3">BMS Serial</th>
                   <th className="px-5 py-3">BMU Serial</th>
                   <th className="px-5 py-3">Progress</th>
+                  <th className="px-5 py-3">Date Added</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3 text-right font-sans">QR / Trace</th>
                 </tr>
@@ -1711,6 +1718,7 @@ export const InventoryView: React.FC = () => {
                     <td className="px-5 py-3.5 text-emerald-700">{b.bms?.serialNumber || 'NONE'}</td>
                     <td className="px-5 py-3.5 text-emerald-700">{b.bmu?.serialNumber || 'NONE'}</td>
                     <td className="px-5 py-3.5 font-bold text-emerald-600">{b.progressPercent}%</td>
+                    <td className="px-5 py-3.5 text-slate-600 font-sans whitespace-nowrap">{(b.createdAt || (b as any).created_at) ? new Date(b.createdAt || (b as any).created_at).toLocaleDateString() : '-'}</td>
                     <td className="px-5 py-3.5 font-sans">
                       <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(getBatteryDisplayStatus(b, assignedRack))}`}>
                         {formatEntityStatus(getBatteryDisplayStatus(b, assignedRack))}
@@ -1831,6 +1839,7 @@ export const InventoryView: React.FC = () => {
                   <th className="px-5 py-3">Capacity</th>
                   <th className="px-5 py-3">Packs</th>
                   <th className="px-5 py-3">Location</th>
+                  <th className="px-5 py-3">Date Added</th>
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3">Factory Inspection</th>
                   <th className="px-5 py-3">QR / Actions</th>
@@ -1871,6 +1880,7 @@ export const InventoryView: React.FC = () => {
                       <td className="px-5 py-3.5 font-bold text-emerald-800">{displayTemplate}</td>
                       <td className="px-5 py-3.5 text-slate-600 font-medium">{installedPacks} / {maxPacks}</td>
                       <td className="px-5 py-3.5 text-slate-600">{rack.location || '-'}</td>
+                      <td className="px-5 py-3.5 text-slate-600 whitespace-nowrap">{(rack.createdAt || rack.created_at) ? new Date(rack.createdAt || rack.created_at).toLocaleDateString() : '-'}</td>
                       <td className="px-5 py-3.5"><span className={`rounded-md border px-2.5 py-0.5 text-[10px] font-bold uppercase ${getStatusBadge(status)}`}>{status}</span></td>
                       <td className="px-5 py-3.5">
                         {rack.inspectionReport ? (

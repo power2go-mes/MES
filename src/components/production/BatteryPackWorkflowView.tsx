@@ -25,6 +25,7 @@ import {
   ScanLine,
   FolderOpen,
   RotateCcw,
+  Search,
 } from "lucide-react";
 
 type InProgressPackSummary = Pick<
@@ -73,6 +74,86 @@ export const BatteryPackWorkflowView: React.FC = () => {
     "BMS" | "BMU" | null
   >(null);
   const [scannedModuleIds, setScannedModuleIds] = useState<string[]>([]);
+  const [controllerSearch, setControllerSearch] = useState("");
+  const [controllerSearchResults, setControllerSearchResults] = useState<any[]>([]);
+  const [controllerSearching, setControllerSearching] = useState(false);
+  const [moduleSearch, setModuleSearch] = useState("");
+  const [moduleSearchResults, setModuleSearchResults] = useState<any[]>([]);
+  const [moduleSearching, setModuleSearching] = useState(false);
+
+  const isHvPack =
+    product?.voltageType === "HV" ||
+    (product?.capacityKwh
+      ? product.capacityKwh >= 7
+      : /7\.5KWH|8KWH|HV/i.test(battery?.serialNumber || ""));
+  const allowedControllerType: "BMS" | "BMU" = isHvPack ? "BMU" : "BMS";
+  const allowedModuleType: "8S" | "12S" = isHvPack ? "12S" : "8S";
+
+  useEffect(() => {
+    const q = controllerSearch.trim();
+    if (!q || !builderOpen) {
+      setControllerSearchResults([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setControllerSearching(true);
+      try {
+        const rows =
+          allowedControllerType === "BMU"
+            ? await api.getBmuUnits({ search: q, limit: 15 })
+            : await api.getBmsUnits({ search: q, limit: 15 });
+        if (!active) return;
+        const available = (rows || []).filter((item: any) => {
+          const status = String(item.status || "").toUpperCase();
+          const isAvailable = status === "AVAILABLE" && !item.reservedForBatteryId && !item.reserved_for_battery_id;
+          const serial = String(item.serialNumber || item.serial_number || "").toLowerCase();
+          return isAvailable && (serial.endsWith(q.toLowerCase()) || serial.includes(q.toLowerCase()));
+        });
+        setControllerSearchResults(available.slice(0, 8));
+      } catch {
+        if (active) setControllerSearchResults([]);
+      } finally {
+        if (active) setControllerSearching(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [controllerSearch, allowedControllerType, builderOpen]);
+
+  useEffect(() => {
+    const q = moduleSearch.trim();
+    if (!q || !builderOpen) {
+      setModuleSearchResults([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setModuleSearching(true);
+      try {
+        const rows = await api.getModules({ search: q, limit: 20 });
+        if (!active) return;
+        const available = (rows || []).filter((m: any) => {
+          const modType = String(m.moduleType || m.module_type || "").toUpperCase();
+          const hasBattery = Boolean(m.batteryId || m.battery_id);
+          const serial = String(m.serialNumber || m.serial_number || "").toLowerCase();
+          const matchesType = !modType || modType === allowedModuleType;
+          return !hasBattery && matchesType && (serial.endsWith(q.toLowerCase()) || serial.includes(q.toLowerCase()));
+        });
+        setModuleSearchResults(available.slice(0, 8));
+      } catch {
+        if (active) setModuleSearchResults([]);
+      } finally {
+        if (active) setModuleSearching(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [moduleSearch, allowedModuleType, builderOpen]);
 
   useEffect(() => {
     void api
@@ -241,13 +322,38 @@ export const BatteryPackWorkflowView: React.FC = () => {
     }
   };
 
-  const handlePackScan = async (barcode: string) => {
+  const handlePackScan = async (barcode: string, overrideTarget?: "BMS" | "BMU" | "MODULE") => {
+    const target = overrideTarget || scanTarget;
     if (!battery || !barcode.trim()) return;
-    const scanKey = `${battery.id}:${scanTarget}:${barcode.trim().toLowerCase().replace(/\s+/g, '')}`;
+
+    // Frontend LV / HV validation rules:
+    // LV battery -> BMS only + 8S modules only
+    // HV battery -> BMU only + 12S modules only
+    if (target === "BMS" && isHvPack) {
+      addNotification("error", "Invalid Controller", "HV Battery requires a BMU controller (BMS is for LV batteries only).");
+      return;
+    }
+    if (target === "BMU" && !isHvPack) {
+      addNotification("error", "Invalid Controller", "LV Battery requires a BMS controller (BMU is for HV batteries only).");
+      return;
+    }
+    if (target === "MODULE") {
+      const upper = barcode.toUpperCase();
+      if (isHvPack && upper.includes("-8S-")) {
+        addNotification("error", "Invalid Module Type", "HV Battery only accepts 12S modules (8S modules are for LV batteries).");
+        return;
+      }
+      if (!isHvPack && upper.includes("-12S-")) {
+        addNotification("error", "Invalid Module Type", "LV Battery only accepts 8S modules (12S modules are for HV batteries).");
+        return;
+      }
+    }
+
+    const scanKey = `${battery.id}:${target}:${barcode.trim().toLowerCase().replace(/\s+/g, '')}`;
     if (packScansInFlightRef.current.has(scanKey)) return;
     packScansInFlightRef.current.add(scanKey);
     try {
-      if (scanTarget === "MODULE") {
+      if (target === "MODULE") {
         const normalizeScanValue = (value: string) =>
           value.trim().toLowerCase().replace(/\s+/g, "");
         const scannedValue = normalizeScanValue(barcode);
@@ -268,6 +374,8 @@ export const BatteryPackWorkflowView: React.FC = () => {
               ? current
               : [...current, assignedModule.id],
           );
+        setModuleSearch("");
+        setModuleSearchResults([]);
         addNotification(
           "success",
           "Module Assigned",
@@ -276,15 +384,17 @@ export const BatteryPackWorkflowView: React.FC = () => {
       } else {
         await api.scanComponent(battery.id, {
           barcode: barcode.trim(),
-          slotType: scanTarget,
+          slotType: target,
           userId: currentUser.id,
         });
-        setScannedControllerType(scanTarget);
+        setScannedControllerType(target);
+        setControllerSearch("");
+        setControllerSearchResults([]);
         await loadBattery(battery.id);
         addNotification(
           "success",
-          `${scanTarget} Scanned`,
-          `${scanTarget} was assigned to the battery pack.`,
+          `${target} Scanned`,
+          `${target} was assigned to the battery pack.`,
         );
       }
       setScannerOpen(false);
@@ -791,19 +901,60 @@ export const BatteryPackWorkflowView: React.FC = () => {
                         ? `${scannedControllerType} Verified & Assigned`
                         : "Assign BMS or BMU Master Controller"}
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Select an available BMS or BMU unit from inventory and scan its serial barcode.
-                    </p>
+                    {(battery?.bms?.serialNumber || battery?.bmu?.serialNumber) ? (
+                      <p className="mt-1 font-mono text-xs font-black text-emerald-700">
+                        {battery?.bms?.serialNumber || battery?.bmu?.serialNumber}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Select an available {allowedControllerType} unit from inventory and scan or search its serial.
+                      </p>
+                    )}
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={controllerSearch}
+                      onChange={(e) => setControllerSearch(e.target.value)}
+                      placeholder={`Search ${allowedControllerType} (last 4 digits)...`}
+                      className="w-52 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-xs font-mono text-slate-800 placeholder:font-sans placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                    />
+                    {controllerSearch.trim() && (
+                      <div className="absolute right-0 mt-1 w-64 rounded-xl border border-slate-200 bg-white shadow-lg z-30 max-h-52 overflow-y-auto">
+                        {controllerSearching ? (
+                          <div className="px-3 py-2 text-xs text-slate-400">Searching...</div>
+                        ) : controllerSearchResults.length === 0 ? (
+                          <div className="px-3 py-2 text-xs text-slate-400">No available {allowedControllerType} found</div>
+                        ) : (
+                          controllerSearchResults.map((unit: any) => {
+                            const serial = unit.serialNumber || unit.serial_number;
+                            return (
+                              <button
+                                key={unit.id}
+                                type="button"
+                                onClick={() => void handlePackScan(serial, allowedControllerType)}
+                                className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center justify-between border-b border-slate-100 last:border-b-0"
+                              >
+                                <span className="font-mono font-bold text-slate-900">{serial}</span>
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">{allowedControllerType}</span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    disabled={Boolean(battery?.bmu)}
+                    disabled={Boolean(battery?.bmu) || isHvPack}
                     onClick={() => {
                       setScanTarget("BMS");
                       setScannerOpen(true);
                     }}
+                    title={isHvPack ? "HV Battery requires BMU (BMS disabled)" : "Scan BMS"}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                       scannedControllerType === "BMS"
                         ? "border-emerald-500 bg-emerald-600 text-white"
@@ -815,11 +966,12 @@ export const BatteryPackWorkflowView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={Boolean(battery?.bms)}
+                    disabled={Boolean(battery?.bms) || !isHvPack}
                     onClick={() => {
                       setScanTarget("BMU");
                       setScannerOpen(true);
                     }}
+                    title={!isHvPack ? "LV Battery requires BMS (BMU disabled)" : "Scan BMU"}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                       scannedControllerType === "BMU"
                         ? "border-emerald-500 bg-emerald-600 text-white"
@@ -834,7 +986,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
             </div>
 
             {/* 2D Pack Enclosure Matrix */}
-            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
@@ -847,9 +999,47 @@ export const BatteryPackWorkflowView: React.FC = () => {
                     Verify the controller and assign all {requiredModuleCount} completed sub-modules.
                   </p>
                 </div>
-                <span className="font-mono text-sm font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
-                  {scannedModuleIds.length} / {requiredModuleCount} Modules
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={moduleSearch}
+                      onChange={(e) => setModuleSearch(e.target.value)}
+                      disabled={scannedModuleIds.length >= requiredModuleCount}
+                      placeholder={`Search ${allowedModuleType} module (last 4 digits)...`}
+                      className="w-56 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs font-mono text-slate-800 placeholder:font-sans placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none disabled:opacity-50"
+                    />
+                    {moduleSearch.trim() && (
+                      <div className="absolute right-0 mt-1 w-64 rounded-xl border border-slate-200 bg-white shadow-lg z-30 max-h-52 overflow-y-auto">
+                        {moduleSearching ? (
+                          <div className="px-3 py-2 text-xs text-slate-400">Searching...</div>
+                        ) : moduleSearchResults.length === 0 ? (
+                          <div className="px-3 py-2 text-xs text-slate-400">No available {allowedModuleType} module found</div>
+                        ) : (
+                          moduleSearchResults.map((mod: any) => {
+                            const serial = mod.serialNumber || mod.serial_number;
+                            const modType = mod.moduleType || mod.module_type || allowedModuleType;
+                            return (
+                              <button
+                                key={mod.id}
+                                type="button"
+                                onClick={() => void handlePackScan(serial, "MODULE")}
+                                className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex items-center justify-between border-b border-slate-100 last:border-b-0"
+                              >
+                                <span className="font-mono font-bold text-slate-900">{serial}</span>
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">{modType}</span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="font-mono text-sm font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
+                    {scannedModuleIds.length} / {requiredModuleCount} Modules
+                  </span>
+                </div>
               </div>
 
               <div className="p-5 grid gap-4 md:grid-cols-2">
