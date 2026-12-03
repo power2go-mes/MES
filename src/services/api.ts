@@ -281,6 +281,7 @@ export function buildWarehouseInventorySummary(
   racks: any[] = [],
   batteries: any[] = [],
   latestByEntity: Map<string, string> = new Map(),
+  rackPacks: any[] = [],
 ) {
   const rackCounts = { KARACHI: 0, LAHORE: 0 };
   const rackTypeCounts = new Map<string, { KARACHI: number; LAHORE: number }>();
@@ -298,6 +299,11 @@ export function buildWarehouseInventorySummary(
     if (value === 'LAHORE' || value === 'LAHORE WAREHOUSE') return 'LAHORE';
     return '';
   };
+  const racksById = new Map(racks.map((rack: any) => [String(rack?.id || ''), rack]));
+  const rackByBatteryId = new Map<string, string>();
+  rackPacks.forEach((row: any) => {
+    if (row?.battery_id && row?.rack_id) rackByBatteryId.set(String(row.battery_id), String(row.rack_id));
+  });
 
   for (const rack of racks) {
     const id = String(rack?.id || '');
@@ -316,7 +322,12 @@ export function buildWarehouseInventorySummary(
   for (const battery of batteries) {
     const id = String(battery?.id || '');
     if (!id) continue;
-    const location = warehouseLocation('BATTERY', id, battery?.location);
+    const rackId = rackByBatteryId.get(id);
+    const assignedRack = rackId ? racksById.get(rackId) : undefined;
+    const rackLocation = assignedRack && String(assignedRack.status || '').toUpperCase() !== 'SOLD'
+      ? warehouseLocation('RACK', rackId!, assignedRack.location)
+      : '';
+    const location = rackLocation || warehouseLocation('BATTERY', id, battery?.location);
     if (!location) continue;
     batteryCounts[location] += 1;
     const product = Array.isArray(battery?.product_templates) ? battery.product_templates[0] : battery?.product_templates;
@@ -433,14 +444,19 @@ async function loadModuleCellAssignments(moduleIds: string[]): Promise<any[]> {
   const batches = Array.from({ length: Math.ceil(moduleIds.length / batchSize) }, (_, index) =>
     moduleIds.slice(index * batchSize, (index + 1) * batchSize),
   );
-  const results = await Promise.all(batches.map(ids => supabase
-    .from('module_cells')
-    .select('module_id, cell_id, cell_slot_index, cell:cells(*)')
-    .in('module_id', ids)
-    .order('cell_slot_index', { ascending: true })));
-  const failed = results.find(result => result.error);
-  if (failed?.error) throw failed.error;
-  return results.flatMap(result => result.data || []);
+  const assignments: any[] = [];
+  const maxConcurrentBatches = 8;
+  for (let index = 0; index < batches.length; index += maxConcurrentBatches) {
+    const batchResults = await Promise.all(batches.slice(index, index + maxConcurrentBatches).map(ids => supabase
+      .from('module_cells')
+      .select('module_id, cell_id, cell_slot_index, cell:cells(*)')
+      .in('module_id', ids)
+      .order('cell_slot_index', { ascending: true })));
+    const failed = batchResults.find(result => result.error);
+    if (failed?.error) throw failed.error;
+    assignments.push(...batchResults.flatMap(result => result.data || []));
+  }
+  return assignments;
 }
 
 async function loadWarehouseLocationSnapshot() {
@@ -454,14 +470,14 @@ async function loadWarehouseLocationSnapshot() {
     return '';
   };
 
-  const fetchAllRows = async (table: string, columns: string) => {
+  const fetchAllRows = async (queryPage: (from: number, to: number) => any) => {
     const rows: any[] = [];
     const pageSize = 1000;
     const pagesPerBatch = 4;
     for (let offset = 0; ; offset += pageSize * pagesPerBatch) {
       const results = await Promise.all(Array.from({ length: pagesPerBatch }, (_, pageIndex) => {
         const pageOffset = offset + pageIndex * pageSize;
-        return warehouseSupabase.from(table).select(columns).range(pageOffset, pageOffset + pageSize - 1);
+        return queryPage(pageOffset, pageOffset + pageSize - 1);
       }));
       for (const result of results) {
         if (result.error) throw result.error;
@@ -473,15 +489,13 @@ async function loadWarehouseLocationSnapshot() {
   };
 
   const [warehouseResult, moduleCells, modulesResult, batteriesResult, rackPacksResult, racksResult, cellsResult] = await Promise.all([
-    rawSupabase.from('warehouse_movements')
-      .select('entity_type, entity_id, to_location, moved_at')
-      .order('moved_at', { ascending: false }),
-    fetchAllRows('module_cells', 'cell_id, module_id'),
-    rawSupabase.from('modules').select('id, serial_number, battery_id'),
-    rawSupabase.from('batteries').select('id, serial_number, product_templates(name, capacity_kwh)'),
-    rawSupabase.from('rack_packs').select('battery_id, rack_id'),
-    rawSupabase.from('racks').select('id, serial_number, qr_code, rack_template_code, location, status'),
-    fetchAllRows('cells', 'id, lifecycle_status, status, reserved_for_battery_id, internal_serial, supplier_barcode, grade, created_at, issued_to_person, issued_to_department, issued_by, issued_at'),
+    fetchAllRows((from, to) => rawSupabase.from('warehouse_movements').select('entity_type, entity_id, to_location, moved_at').order('moved_at', { ascending: false }).range(from, to)),
+    fetchAllRows((from, to) => warehouseSupabase.from('module_cells').select('cell_id, module_id').range(from, to)),
+    fetchAllRows((from, to) => rawSupabase.from('modules').select('id, serial_number, battery_id').range(from, to)),
+    fetchAllRows((from, to) => rawSupabase.from('batteries').select('id, serial_number, product_templates(name, capacity_kwh)').range(from, to)),
+    fetchAllRows((from, to) => rawSupabase.from('rack_packs').select('battery_id, rack_id').range(from, to)),
+    fetchAllRows((from, to) => rawSupabase.from('racks').select('id, serial_number, qr_code, rack_template_code, location, status').range(from, to)),
+    fetchAllRows((from, to) => warehouseSupabase.from('cells').select('id, lifecycle_status, status, reserved_for_battery_id, internal_serial, supplier_barcode, grade, created_at, issued_to_person, issued_to_department, issued_by, issued_at').range(from, to)),
   ]);
   const warehouseMoves = warehouseResult.data || [];
   const modules = modulesResult.data || [];
@@ -631,7 +645,7 @@ async function loadWarehouseLocationSnapshot() {
     applyEntityToCellSet('RACK', key.slice('RACK:'.length), location);
   });
 
-  const warehouseInventory = buildWarehouseInventorySummary(racks || [], batteries || [], latestByEntity);
+  const warehouseInventory = buildWarehouseInventorySummary(racks || [], batteries || [], latestByEntity, rackPacks || []);
 
   return {
     locationByCell,
@@ -773,12 +787,10 @@ async function loadInProgressPackSummaries(): Promise<Array<Pick<BatteryUnit, 'i
   const candidates: Array<Pick<BatteryUnit, 'id' | 'serialNumber' | 'productName' | 'currentStep' | 'progressPercent' | 'status' | 'lifecycleStatus'> & { assignedModuleCount: number; requiredModuleCount?: number }> = [];
 
   for (let offset = 0; ; offset += pageSize) {
-    let query = supabase
+    const query = supabase
       .from('batteries')
       .select('id,serial_number,status,lifecycle_status,current_step,progress_percent,product_templates(name,num_modules)')
       .order('created_at', { ascending: false });
-    const statusList = activeStatuses.join(',');
-    query = query.or(`status.in.(${statusList}),lifecycle_status.in.(${statusList})`);
     const { data, error } = await query.range(offset, offset + pageSize - 1);
     if (error) throw error;
     const activeRows = (data || []).filter((battery: any) =>
@@ -803,7 +815,12 @@ async function loadInProgressPackSummaries(): Promise<Array<Pick<BatteryUnit, 'i
       if (batteryId) moduleCounts.set(batteryId, (moduleCounts.get(batteryId) || 0) + 1);
     });
 
-    candidates.push(...activeRows.map((battery: any) => ({
+    candidates.push(...activeRows
+      .filter((battery: any) => {
+        const sn = String(battery.serial_number || '').trim();
+        return Boolean(sn) && !sn.toLowerCase().startsWith('bat-');
+      })
+      .map((battery: any) => ({
       id: battery.id,
       serialNumber: normalizeBatterySerial(battery.serial_number || battery.id),
       productName: normalizeBatteryName(battery.product_templates?.name || ''),
@@ -1003,29 +1020,39 @@ export const api = {
         if (endDate) scopedQuery = scopedQuery.lte(field, `${endDate}T23:59:59.999Z`);
         return scopedQuery;
       };
+      const fetchAllQueryRows = async (createQuery: () => any, pageSize = 1000) => {
+        const rows: any[] = [];
+        for (let offset = 0; ; offset += pageSize) {
+          const { data: page, error: pageError } = await createQuery().range(offset, offset + pageSize - 1);
+          if (pageError) throw pageError;
+          rows.push(...(page || []));
+          if (!page || page.length < pageSize) return rows;
+        }
+      };
       const warehouseLocationPromise = resolveWarehouseCellLocations();
       // Use RPC for dashboard summary (much faster than loading all cells)
       const dashboardSummaryPromise = rawSupabase.rpc('get_dashboard_summary', {
         p_start_date: startDate || null,
         p_end_date: endDate || null,
       });
-      const issuedCellsPromise = rawSupabase
+      const issuedCellsPromise = fetchAllQueryRows(() => rawSupabase
         .from('cells')
         .select('id, internal_serial, supplier_barcode')
-        .not('issued_to_person', 'is', null);
+        .not('issued_to_person', 'is', null))
+        .then(data => ({ data }));
       const detailDataPromise = Promise.all([
-        applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))')),
-        applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)')),
-        applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,required_pack_count,required_pack_template_code,created_at,serial_number')),
-        rawSupabase.from('rack_packs').select('rack_id,battery:batteries(product_templates(capacity_kwh))'),
-        applyDateRange(rawSupabase.from('batteries').select('id,status,lifecycle_status,serial_number,product_templates(capacity_kwh)').or('lifecycle_status.eq.SOLD,status.eq.DISPATCHED')),
-        applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,serial_number').eq('status', 'SOLD')),
-        applyDateRange(rawSupabase.from('cells').select('id,reserved_for_battery_id').eq('lifecycle_status', 'SOLD')),
-        rawSupabase.from('module_cells').select('cell_id,module:modules(battery_id)'),
-        rawSupabase.from('rack_packs').select('battery_id,rack:racks(status)'),
-        rawSupabase.from('quarantine_records').select('entity_id,entity_type,status,disposed_of_as'),
-        rawSupabase.from('bms_units').select('id,status,serial_number,reserved_for_battery_id'),
-        rawSupabase.from('bmu_units').select('id,status,serial_number,reserved_for_battery_id'),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))'))),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)'))),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,required_pack_count,required_pack_template_code,created_at,serial_number'))),
+        fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('rack_id,battery_id,battery:batteries(product_templates(capacity_kwh))')),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,status,lifecycle_status,serial_number,product_templates(capacity_kwh)').or('lifecycle_status.eq.SOLD,status.eq.DISPATCHED'))),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,serial_number').eq('status', 'SOLD'))),
+        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('cells').select('id,reserved_for_battery_id').eq('lifecycle_status', 'SOLD'))),
+        fetchAllQueryRows(() => rawSupabase.from('module_cells').select('cell_id,module:modules(battery_id)')),
+        fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('battery_id,rack_id,rack:racks(status)')),
+        fetchAllQueryRows(() => rawSupabase.from('quarantine_records').select('entity_id,entity_type,status,disposed_of_as')),
+        fetchAllQueryRows(() => rawSupabase.from('bms_units').select('id,status,serial_number,reserved_for_battery_id')),
+        fetchAllQueryRows(() => rawSupabase.from('bmu_units').select('id,status,serial_number,reserved_for_battery_id')),
       ]);
       const [summaryResult, issuedCellsResult] = await Promise.all([
         dashboardSummaryPromise,
@@ -1257,16 +1284,12 @@ export const api = {
       (liveBatteries || []).forEach((battery: any) => {
         const warehouseStatus = (battery.id && warehouseLocations.latestByEntity) ? warehouseLocations.latestByEntity.get(`BATTERY:${battery.id}`) : undefined;
         let normalizedWarehouseStatus = warehouseStatus ? (String(warehouseStatus).toUpperCase().endsWith('_WAREHOUSE') ? String(warehouseStatus).toUpperCase() : String(warehouseStatus).toUpperCase() + '_WAREHOUSE') : '';
-        
-        // If battery is installed in a rack and does not have its own warehouse status, inherit the rack's warehouse status!
-        if (!normalizedWarehouseStatus) {
-          const assignedRackId = rackByBatteryId.get(String(battery.id));
-          if (assignedRackId) {
-            const rackWh = (warehouseLocations.latestByEntity) ? warehouseLocations.latestByEntity.get(`RACK:${assignedRackId}`) : undefined;
-            if (rackWh) {
-              const rws = String(rackWh).toUpperCase();
-              normalizedWarehouseStatus = rws.endsWith('_WAREHOUSE') ? rws : rws + '_WAREHOUSE';
-            }
+        const assignedRackId = rackByBatteryId.get(String(battery.id));
+        if (assignedRackId) {
+          const rackWh = warehouseLocations.latestByEntity?.get(`RACK:${assignedRackId}`);
+          if (rackWh) {
+            const rws = String(rackWh).toUpperCase();
+            normalizedWarehouseStatus = rws.endsWith('_WAREHOUSE') ? rws : rws + '_WAREHOUSE';
           }
         }
 
@@ -3045,6 +3068,22 @@ export const api = {
 
   async deleteModule(id: string): Promise<void> {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data: links } = await supabase
+      .from('module_cells')
+      .select('cell_id')
+      .eq('module_id', id);
+    const cellIds = (links || []).map((r: any) => r.cell_id).filter(Boolean);
+    if (cellIds.length > 0) {
+      await supabase.from('module_cells').delete().eq('module_id', id);
+      await supabase
+        .from('cells')
+        .update({
+          lifecycle_status: 'FLOOR_STOCK',
+          reserved_for_battery_id: null,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', cellIds);
+    }
     const { error } = await rawSupabase.rpc('delete_module_transaction', { p_module_id: id });
     if (error) throw error;
   },
@@ -3282,6 +3321,27 @@ export const api = {
       .eq('reserved_for_battery_id', id);
 
     if (releaseBmsError) throw releaseBmsError;
+
+    const { error: releaseModulesError } = await supabase
+      .from('modules')
+      .update({
+        battery_id: null,
+        lifecycle_status: 'IN_STOCK',
+        status: 'PASSED',
+      })
+      .eq('battery_id', id);
+
+    if (releaseModulesError) throw releaseModulesError;
+
+    const { error: releaseCellsError } = await supabase
+      .from('cells')
+      .update({
+        reserved_for_battery_id: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('reserved_for_battery_id', id);
+
+    if (releaseCellsError) throw releaseCellsError;
 
     const { error: batteryResetError } = await supabase
       .from('batteries')
@@ -6210,6 +6270,21 @@ export const api = {
 
   async deleteRack(rackId: string): Promise<void> {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data: packLinks } = await supabase
+      .from('rack_packs')
+      .select('battery_id')
+      .eq('rack_id', rackId);
+    const batteryIds = (packLinks || []).map((r: any) => r.battery_id).filter(Boolean);
+    if (batteryIds.length > 0) {
+      await supabase.from('rack_packs').delete().eq('rack_id', rackId);
+      await supabase
+        .from('batteries')
+        .update({
+          lifecycle_status: 'IN_STOCK',
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', batteryIds);
+    }
     const { error } = await rawSupabase.rpc('delete_rack_transaction', { p_rack_id: rackId });
     if (error) throw error;
   },

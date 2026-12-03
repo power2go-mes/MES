@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useApp } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../services/api";
-import { batterySerialCapacityToken } from "../../lib/batteryNaming";
+import { batterySerialCapacityToken, normalizeBatterySerial } from "../../lib/batteryNaming";
 import { BatteryUnit, ProductTemplate } from "../../types";
 import { ReleasedBatteryQrModal } from "../common/ReleasedBatteryQrModal";
 import { ScannerModal } from "../common/ScannerModal";
@@ -74,6 +74,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
     "BMS" | "BMU" | null
   >(null);
   const [scannedModuleIds, setScannedModuleIds] = useState<string[]>([]);
+  const [reassignSlotIndex, setReassignSlotIndex] = useState<number | null>(null);
   const [controllerSearch, setControllerSearch] = useState("");
   const [controllerSearchResults, setControllerSearchResults] = useState<any[]>([]);
   const [controllerSearching, setControllerSearching] = useState(false);
@@ -133,14 +134,19 @@ export const BatteryPackWorkflowView: React.FC = () => {
     const timer = window.setTimeout(async () => {
       setModuleSearching(true);
       try {
-        const rows = await api.getModules({ search: q, limit: 20 });
+        const rows = await api.getModules({ search: q, limit: 50, includeCells: false });
         if (!active) return;
         const available = (rows || []).filter((m: any) => {
+          const serial = String(m.serialNumber || m.serial_number || "").toUpperCase();
           const modType = String(m.moduleType || m.module_type || "").toUpperCase();
           const hasBattery = Boolean(m.batteryId || m.battery_id);
-          const serial = String(m.serialNumber || m.serial_number || "").toLowerCase();
-          const matchesType = !modType || modType === allowedModuleType;
-          return !hasBattery && matchesType && (serial.endsWith(q.toLowerCase()) || serial.includes(q.toLowerCase()));
+          const lifecycle = String(m.lifecycleStatus || m.lifecycle_status || "").toUpperCase();
+          const recordStatus = String(m.status || "").toUpperCase();
+          const isInStockOrAvailable = !hasBattery && !['SOLD', 'SCRAP', 'IN_RACK', 'IN_PACK'].includes(lifecycle) && recordStatus !== 'SCRAP';
+          const matchesType = modType
+            ? modType.includes(allowedModuleType)
+            : (serial.includes(`-${allowedModuleType}-`) || (!serial.includes("-8S-") && !serial.includes("-12S-")));
+          return isInStockOrAvailable && matchesType && serial.includes(q.toUpperCase());
         });
         setModuleSearchResults(available.slice(0, 8));
       } catch {
@@ -271,7 +277,24 @@ export const BatteryPackWorkflowView: React.FC = () => {
       );
       triggerRefresh();
     } catch (err: any) {
-      addNotification("error", "Testing Save Failed", err.message);
+      const msg = String(err?.message || "");
+      if (msg.includes("battery_tests_battery_id_fkey") || msg.includes("23503")) {
+        setBattery(null);
+        setProduct(null);
+        setBuilderOpen(false);
+        setBuilderEditMode(false);
+        setScannedControllerType(null);
+        setScannedModuleIds([]);
+        setActiveBatteryId(null);
+        triggerRefresh();
+        addNotification(
+          "error",
+          "Pack No Longer Exists",
+          "This battery pack was deleted or cancelled. Please select an existing pack or start a new one.",
+        );
+      } else {
+        addNotification("error", "Testing Save Failed", msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -359,13 +382,16 @@ export const BatteryPackWorkflowView: React.FC = () => {
         const scannedValue = normalizeScanValue(barcode);
         const scannedPayload = scannedValue.split("|")[0];
         const targetModuleIndex =
-          (battery.modules || []).find((module) => !module.cells?.length)
-            ?.moduleIndex ?? (battery.modules || []).length;
+          reassignSlotIndex !== null
+            ? reassignSlotIndex
+            : ((battery.modules || []).find((module) => !module.cells?.length)
+                ?.moduleIndex ?? (battery.modules || []).length);
         const result = await api.assignModuleToBattery(
           battery.id,
           barcode,
           targetModuleIndex,
         );
+        setReassignSlotIndex(null);
         const assignedModule = result?.module;
         await loadBattery(battery.id);
         if (assignedModule?.id)
@@ -605,6 +631,49 @@ export const BatteryPackWorkflowView: React.FC = () => {
                   <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
                   Switch Pack
                 </button>
+                {battery.status !== "RELEASED" && battery.status !== "FINISHED" && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      if (
+                        !window.confirm(
+                          `Cancel pack ${normalizeBatterySerial(battery.serialNumber || battery.id)}? All assigned BMS/BMU and modules will be returned to inventory.`,
+                        )
+                      ) {
+                        return;
+                      }
+                      setSubmitting(true);
+                      try {
+                        await api.deleteBattery(battery.id);
+                        setBattery(null);
+                        setProduct(null);
+                        setBuilderOpen(false);
+                        setBuilderEditMode(false);
+                        setScannedControllerType(null);
+                        setScannedModuleIds([]);
+                        setActiveBatteryId(null);
+                        triggerRefresh();
+                        addNotification(
+                          "success",
+                          "Pack Cancelled",
+                          "Battery pack cancelled and all assigned BMS/BMU and modules were returned to inventory.",
+                        );
+                      } catch (err: any) {
+                        addNotification(
+                          "error",
+                          "Cancel Failed",
+                          err.message || "Could not cancel this battery pack.",
+                        );
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors disabled:opacity-50"
+                  >
+                    Cancel Pack
+                  </button>
+                )}
               </>
             )}
             <button
@@ -1072,31 +1141,49 @@ export const BatteryPackWorkflowView: React.FC = () => {
                             {module?.serialNumber || "Unassigned Module Slot"}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setScanTarget("MODULE");
-                            setScannerOpen(true);
-                          }}
-                          disabled={scanned}
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                            scanned
-                              ? "bg-emerald-600 text-white cursor-default"
-                              : "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
-                          }`}
-                        >
-                          {scanned ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Verified
-                            </>
-                          ) : (
-                            <>
-                              <ScanLine className="w-3.5 h-3.5" />
-                              Scan Module
-                            </>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReassignSlotIndex(null);
+                              setScanTarget("MODULE");
+                              setScannerOpen(true);
+                            }}
+                            disabled={scanned}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                              scanned
+                                ? "bg-emerald-600 text-white cursor-default"
+                                : "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
+                            }`}
+                          >
+                            {scanned ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Verified
+                              </>
+                            ) : (
+                              <>
+                                <ScanLine className="w-3.5 h-3.5" />
+                                Scan Module
+                              </>
+                            )}
+                          </button>
+                          {scanned && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReassignSlotIndex(module?.moduleIndex ?? moduleIndex);
+                                setScanTarget("MODULE");
+                                setScannerOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 transition-colors"
+                              title="Re-assign a different module to this slot"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Re-assign
+                            </button>
                           )}
-                        </button>
+                        </div>
                       </div>
 
                       <div className="mt-3 grid grid-cols-4 gap-2">
@@ -1546,7 +1633,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate font-mono text-sm font-black text-slate-900">{item.serialNumber}</p>
+                        <p className="truncate font-mono text-sm font-black text-slate-900">{normalizeBatterySerial(item.serialNumber || item.id)}</p>
                         <p className="mt-1 truncate text-xs text-slate-600">{item.productName || "Battery pack"}</p>
                         <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                           {String(item.currentStep || "NOT STARTED").replace(/_/g, " ")} · {item.status} · {item.assignedModuleCount}/{item.requiredModuleCount || "?"} modules
