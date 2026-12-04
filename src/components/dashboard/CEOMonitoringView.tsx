@@ -727,19 +727,26 @@ export const CEOMonitoringView: React.FC = () => {
 
   const rackData = useMemo<ChartRow[]>(() => {
     const totals = new Map<string, number>();
-    (source.rackStatusBuckets || []).forEach((row: any) => {
-      const rackTypes = Array.isArray(row.rackTypes) ? row.rackTypes : [];
-      rackTypes.forEach((type: any) => {
-        const rackType = String(type.rackType || 'UNKNOWN_RACK');
-        const match = rackType.match(/(?:RACK|CABINET)_(\d+(?:\.\d+)?)KWH/i);
-        if (match) {
-          const power = match[1];
-          const isCab = rackType.toUpperCase().includes('CAB') || !['25'].includes(power);
+    const rackSerialsByType = source.rackStatusSerialNumbersByType || {};
+    for (const [label, serials] of Object.entries(rackSerialsByType)) {
+      const match = String(label).match(/^(\d+(?:\.\d+)?)\s*kWh\s+(Rack|Cabinet)$/i);
+      if (!match || !Array.isArray(serials)) continue;
+      const key = `${match[1]}_${match[2].toUpperCase() === 'CABINET' ? 'CAB' : 'RACK'}`;
+      totals.set(key, new Set(serials.map(String)).size);
+    }
+    if (totals.size === 0) {
+      (source.rackStatusBuckets || []).forEach((row: any) => {
+        (Array.isArray(row.rackTypes) ? row.rackTypes : []).forEach((type: any) => {
+          const rackType = String(type.rackType || 'UNKNOWN_RACK');
+          const match = rackType.match(/(?:RACK|CABINET)_(\d+(?:\.\d+)?)KWH/i);
+          if (!match) return;
+          const power = match[1] === '70' ? '67.5' : match[1];
+          const isCab = rackType.toUpperCase().includes('CAB') || power !== '25';
           const key = `${power}_${isCab ? 'CAB' : 'RACK'}`;
           totals.set(key, (totals.get(key) || 0) + numberOr(type.value));
-        }
+        });
       });
-    });
+    }
     return applyPalette(Array.from(totals.entries())
       .filter(([, value]) => value > 0)
       .sort(([left], [right]) => Number(right.split('_')[0]) - Number(left.split('_')[0]))
@@ -753,7 +760,7 @@ export const CEOMonitoringView: React.FC = () => {
           color: reportColors.green,
         };
       }));
-  }, [source.rackStatusBuckets]);
+  }, [source.rackStatusBuckets, source.rackStatusSerialNumbersByType]);
   const filteredRackRows = selectedRackType === 'All' ? rackData : rackData.filter((row) => row.label === selectedRackType);
   const rackDistribution = useMemo(() => buildDashboardDistribution(
     filteredRackRows,

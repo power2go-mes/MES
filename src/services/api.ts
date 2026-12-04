@@ -1480,9 +1480,10 @@ export const api = {
       const rackTypeSerialNumbers = new Map<string, string[]>();
       (liveRacks || []).forEach((rack: any) => {
         const rackType = String(rack.rack_template_code || 'UNKNOWN_RACK');
-        const powerMatch = rackType.match(/RACK_(\d+(?:\.\d+)?)KWH/i);
+        const powerMatch = rackType.match(/(?:RACK|CABINET)_(\d+(?:\.\d+)?)KWH/i);
         const capacityValue = powerMatch ? powerMatch[1] : '0';
-        const label = `${capacityValue === '70' ? '67.5' : capacityValue} kWh ${capacityValue === '25' ? 'Rack' : 'Cabinet'}`;
+        const displayCapacity = capacityValue === '70' ? '67.5' : capacityValue;
+        const label = `${displayCapacity} kWh ${capacityValue === '25' ? 'Rack' : 'Cabinet'}`;
         const serial = normalizeRackSerial(rack.serial_number || rack.serialNumber);
         if (!serial) return;
         const values = rackTypeSerialNumbers.get(label) || [];
