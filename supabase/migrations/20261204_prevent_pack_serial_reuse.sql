@@ -117,7 +117,7 @@ begin
     v_serial_base := 'P2G-BP-' || regexp_replace(to_char(case when coalesce(v_capacity_kwh, 5) = 8 then 7.5 else coalesce(v_capacity_kwh, 5) end, 'FM999990.##'), '0+$', '') || 'KWH-' || v_production_period;
     v_next_battery_number := 0;
     perform pg_advisory_xact_lock(hashtext('P2G-battery-serials'));
-    if case when coalesce(v_capacity_kwh, 5) = 8 then 7.5 else coalesce(v_capacity_kwh, 5) end <= 5.5 then
+    if (case when coalesce(v_capacity_kwh, 5) = 8 then 7.5 else coalesce(v_capacity_kwh, 5) end) <= 5.5 then
         v_next_battery_number := nextval('public.battery_pack_5kwh_serial_seq');
         perform setval('public.battery_pack_5kwh_serial_seq', v_next_battery_number + p_quantity - 1, true);
     else
@@ -244,7 +244,7 @@ begin
     if not found then raise exception 'Product template % not found or inactive', p_product_id; end if;
 
     perform pg_advisory_xact_lock(hashtext('P2G-battery-serials'));
-    if case when coalesce(v_product.capacity_kwh, 5) = 8 then 7.5 else coalesce(v_product.capacity_kwh, 5) end <= 5.5 then
+    if (case when coalesce(v_product.capacity_kwh, 5) = 8 then 7.5 else coalesce(v_product.capacity_kwh, 5) end) <= 5.5 then
         v_next_number := nextval('public.battery_pack_5kwh_serial_seq');
     else
         v_next_number := nextval('public.battery_pack_7_5kwh_serial_seq');
