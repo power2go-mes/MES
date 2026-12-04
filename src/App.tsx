@@ -15,6 +15,7 @@ import { APP_CACHE_RETENTION_MS, cleanupDashboardStatsCache } from './lib/appCac
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then(module => ({ default: module.DashboardView })));
 const CEOMonitoringView = lazy(() => import('./components/dashboard/CEOMonitoringView').then(module => ({ default: module.CEOMonitoringView })));
+const FloorMonitoringView = lazy(() => import('./components/production/FloorMonitoringView').then(module => ({ default: module.FloorMonitoringView })));
 const ProductionFlowView = lazy(() => import('./components/production/ProductionFlowView').then(module => ({ default: module.ProductionFlowView })));
 const VisualBatteryBuilder = lazy(() => import('./components/production/VisualBatteryBuilder').then(module => ({ default: module.VisualBatteryBuilder })));
 const CellWorkflowView = lazy(() => import('./components/production/CellWorkflowView').then(module => ({ default: module.CellWorkflowView })));
@@ -32,6 +33,7 @@ const ProductConfiguratorView = lazy(() => import('./components/products/Product
 const RackShellConfiguratorView = lazy(() => import('./components/products/RackShellConfiguratorView').then(module => ({ default: module.RackShellConfiguratorView })));
 const AuditTrailView = lazy(() => import('./components/audit/AuditTrailView').then(module => ({ default: module.AuditTrailView })));
 const SecurityView = lazy(() => import('./components/security/SecurityView').then(module => ({ default: module.SecurityView })));
+const RecycleBinView = lazy(() => import('./components/admin/RecycleBinView').then(module => ({ default: module.RecycleBinView })));
 const WarehouseView = lazy(() => import('./components/warehouse/WarehouseView').then(module => ({ default: module.WarehouseView })));
 const SoldView = lazy(() => import('./components/sold/SoldView').then(module => ({ default: module.SoldView })));
 
@@ -95,6 +97,8 @@ const AppContent: React.FC = () => {
         return <DashboardView />;
       case 'ceo-monitoring':
         return <CEOMonitoringView />;
+      case 'floor-monitoring':
+        return <FloorMonitoringView />;
       case 'production-flow':
         return <ProductionFlowView />;
       case 'container-floor':
@@ -131,6 +135,8 @@ const AppContent: React.FC = () => {
         return <AuditTrailView />;
       case 'security':
         return canManageUsers ? <SecurityView /> : <CEOMonitoringView />;
+      case 'recycle-bin':
+        return canManageUsers ? <RecycleBinView /> : <CEOMonitoringView />;
       case 'warehouse':
         return <WarehouseView />;
       case 'sold':
@@ -169,7 +175,7 @@ const AppContent: React.FC = () => {
             {visitedViews.map(view => (
               <div
                 key={view}
-                className={view === effectiveView ? 'flex-1 flex flex-col min-h-0 animate-page-enter' : 'hidden'}
+                className={view === effectiveView ? `flex-1 flex flex-col min-h-0 ${view === 'floor-monitoring' ? '' : 'animate-page-enter'}` : 'hidden'}
               >
                 {renderView(view)}
               </div>

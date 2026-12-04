@@ -10,8 +10,10 @@ import {
   Truck,
   GitMerge,
   BarChart3,
+  Factory,
   Sliders,
   Shield,
+  Trash2,
   CalendarCheck,
   PackageCheck,
   CheckSquare,
@@ -109,6 +111,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           >
             <BarChart3 className="w-3.5 h-3.5" />
             <span>CEO Monitoring</span>
+          </button>
+          <button
+            onClick={() => setActiveView('floor-monitoring')}
+            className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              activeView === 'floor-monitoring'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Factory className="w-3.5 h-3.5" />
+            <span>Floor Monitoring</span>
           </button>
           {hasPermission('production_flow.view') && <button
             onClick={() => setActiveView('production-flow')}
@@ -220,6 +233,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               >
                 <Shield className="w-3.5 h-3.5 text-slate-400" />
                 <span>Security</span>
+              </button>
+            )}
+            {canManageUsers && (
+              <button
+                onClick={() => setActiveView('recycle-bin')}
+                className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  activeView === 'recycle-bin'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                <span>Recycle Bin</span>
               </button>
             )}
           </div>}

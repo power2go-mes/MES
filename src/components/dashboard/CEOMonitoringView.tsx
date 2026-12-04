@@ -223,6 +223,8 @@ export const CEOMonitoringView: React.FC = () => {
   const [exportingSoldReport, setExportingSoldReport] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const refreshRequestId = useRef(0);
+  const forceRefreshRef = useRef(false);
+  const [retryToken, setRetryToken] = useState(0);
   const [selectedCellStatus, setSelectedCellStatus] = useState<'All' | string>('All');
   const [damageFilter, setDamageFilter] = useState<'All' | 'Cells' | 'BMS' | 'BMU'>('All');
   const [selectedControllerFilter, setSelectedControllerFilter] = useState<'All' | 'BMS' | 'BMU'>('All');
@@ -318,20 +320,36 @@ export const CEOMonitoringView: React.FC = () => {
       };
 
       try {
+        setLoadError(null);
+        const forceRefresh = forceRefreshRef.current;
+        forceRefreshRef.current = false;
         const res = await api.getDashboardStats(undefined, undefined, (summary: any) => {
           if (!cancelled && requestId === refreshRequestId.current) {
             setStats((current: any) => {
               const patchedSummary = patchStatsData(summary);
-              const nextStats = current && Object.keys(current).length > 0 ? current : patchedSummary;
-              return nextStats;
+              return current ? {
+                ...current,
+                ...patchedSummary,
+                inventory: { ...(current.inventory || {}), ...(patchedSummary.inventory || {}) },
+                production: { ...(current.production || {}), ...(patchedSummary.production || {}) },
+                kpis: { ...(current.kpis || {}), ...(patchedSummary.kpis || {}) },
+                loadIssues: [],
+                unavailableSections: [],
+              } : patchedSummary;
             });
             setLoading(false);
           }
-        });
+        }, forceRefresh);
 
         if (!cancelled && requestId === refreshRequestId.current) {
           const nextStats = patchStatsData(res);
-          setStats(nextStats);
+          setStats((current: any) => current ? {
+            ...current,
+            ...nextStats,
+            inventory: { ...(current.inventory || {}), ...(nextStats.inventory || {}) },
+            production: { ...(current.production || {}), ...(nextStats.production || {}) },
+            kpis: { ...(current.kpis || {}), ...(nextStats.kpis || {}) },
+          } : nextStats);
           setLoadError(null);
         }
       } catch (error: any) {
@@ -362,9 +380,15 @@ export const CEOMonitoringView: React.FC = () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [refreshKey]);
+  }, [refreshKey, retryToken]);
 
   const source = stats ?? {};
+  const loadIssues: Array<{ request?: string; status?: number; code?: string; message?: string }> = Array.isArray(source.loadIssues) ? source.loadIssues : [];
+  const unavailableSections = new Set<string>(Array.isArray(source.unavailableSections) ? source.unavailableSections : []);
+  const retryDashboardRefresh = () => {
+    forceRefreshRef.current = true;
+    setRetryToken(value => value + 1);
+  };
   const inventory = source.inventory ?? {};
   const controllerInventory = source.controllerInventory ?? {};
   const quality = source.quality ?? {};
@@ -817,14 +841,14 @@ export const CEOMonitoringView: React.FC = () => {
     },
     {
       label: 'Cabinet Produced',
-      value: formatNumber(scaleValue(cabinetProduced)),
+      value: unavailableSections.has('Rack breakdown') ? 'Unavailable' : formatNumber(scaleValue(cabinetProduced)),
       delta: '',
       positive: true,
       icon: <PackageCheck className="h-5 w-5 text-emerald-600" />,
       bg: reportColors.card,
       detail: (
         <div className="mt-1 text-[10px] font-medium text-emerald-600">
-          {cabinetDistributionSummary.split(' / ').map((part) => {
+          {unavailableSections.has('Rack breakdown') ? 'Rack detail could not be refreshed' : cabinetDistributionSummary.split(' / ').map((part) => {
             const match = part.match(/^(\d+)\s*\(([^)]+)\)$/);
             if (!match) return <span key={part} className="text-[10px] text-emerald-600">{part}</span>;
             const [, count, capacity] = match;
@@ -840,17 +864,17 @@ export const CEOMonitoringView: React.FC = () => {
     },
     {
       label: 'Rack Produced',
-      value: formatNumber(scaleValue(rackProduced)),
+      value: unavailableSections.has('Rack breakdown') ? 'Unavailable' : formatNumber(scaleValue(rackProduced)),
       delta: '',
       positive: true,
       icon: <PackageCheck className="h-5 w-5 text-emerald-600" />,
       bg: reportColors.card,
       detail: (
         <div className="mt-1 text-[10px] font-medium text-emerald-600">
-          <span className="mr-1 inline-block text-[10px] text-emerald-600">
+          {unavailableSections.has('Rack breakdown') ? 'Rack detail could not be refreshed' : <span className="mr-1 inline-block text-[10px] text-emerald-600">
             <span className="text-[13px] font-bold text-emerald-700">{scaleValue(rackProduced)}</span>
             <span className="text-[9px] text-emerald-600"> (25kWh)</span>
-          </span>
+          </span>}
         </div>
       ),
     },
@@ -1332,6 +1356,12 @@ export const CEOMonitoringView: React.FC = () => {
             </div>
           </div>
           <div className="flex flex-col items-stretch gap-2 lg:items-end shrink-0">
+            {(loadIssues.length > 0 || loadError) && <div className="flex flex-wrap items-center justify-end gap-2 text-[10px] text-amber-800" role="status" aria-live="polite">
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1">
+                Refresh issue{loadIssues.length > 1 ? 's' : ''}: {loadIssues.map(issue => issue.request).filter(Boolean).join(', ') || loadError}
+              </span>
+              <button type="button" onClick={retryDashboardRefresh} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-bold hover:bg-amber-50">Retry</button>
+            </div>}
             <div className="flex flex-wrap items-center gap-2 lg:justify-end">
               <button
                 type="button"
@@ -1380,7 +1410,7 @@ export const CEOMonitoringView: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <div className="text-[18px] font-extrabold text-slate-900">{formatNumber(soldDistribution.total)}</div>
+                <div className="text-[18px] font-extrabold text-slate-900">{unavailableSections.has('Sales') ? 'Unavailable' : formatNumber(soldDistribution.total)}</div>
                 <button
                   type="button"
                   onClick={() => void exportSoldReport()}
@@ -1407,7 +1437,7 @@ export const CEOMonitoringView: React.FC = () => {
               ))}
             </div>
 
-            <DistributionDonut
+            {unavailableSections.has('Sales') ? <div className="grid min-h-[220px] place-items-center text-sm text-amber-700">Sales details could not be refreshed.</div> : <DistributionDonut
               distribution={soldDistribution}
               ariaLabel="Sold entity distribution"
               showShare
@@ -1434,7 +1464,7 @@ export const CEOMonitoringView: React.FC = () => {
                   serials,
                 };
               })}
-            />
+            />}
           </div>
 
           <div className="ceo-panel order-2 xl:col-span-1 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1448,7 +1478,7 @@ export const CEOMonitoringView: React.FC = () => {
                   <div className="text-[11px] text-slate-400">{warehouseDescription}</div>
                 </div>
               </div>
-              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{formatNumber(warehouseDistribution.total)}</div><button type="button" onClick={() => void exportWarehouseReport()} disabled={exportingWarehouseReport} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export warehouse report"><Download className="h-3 w-3" />{exportingWarehouseReport ? 'Exporting...' : 'Export Warehouse Report'}</button></div>
+              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{unavailableSections.has('Warehouse') ? 'Unavailable' : formatNumber(warehouseDistribution.total)}</div><button type="button" onClick={() => void exportWarehouseReport()} disabled={exportingWarehouseReport} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export warehouse report"><Download className="h-3 w-3" />{exportingWarehouseReport ? 'Exporting...' : 'Export Warehouse Report'}</button></div>
             </div>
             <div className="mb-3 flex flex-wrap gap-2 text-[10px] font-medium text-slate-500">
               <button type="button" data-ceo-dropdown="true" onClick={() => { setSelectedWarehouseInventoryType('All'); closeAllDropdowns(); }} className={`rounded-md border px-2 py-1 ${selectedWarehouseInventoryType === 'All' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>All</button>
@@ -1461,7 +1491,7 @@ export const CEOMonitoringView: React.FC = () => {
                 </div>}
               </div>)}
             </div>
-            <DistributionDonut
+            {unavailableSections.has('Warehouse') ? <div className="grid min-h-[220px] place-items-center text-sm text-amber-700">Warehouse details could not be refreshed.</div> : <DistributionDonut
               distribution={warehouseDistribution}
               ariaLabel="Warehouse distribution"
               showShare
@@ -1475,7 +1505,7 @@ export const CEOMonitoringView: React.FC = () => {
               donutMarginTop
               balancedVerticalMargin
               dropdowns={makeDonutDropdowns('warehouse', warehouseDistribution.rows, warehouseSerialDetails)}
-            />
+            />}
           </div>
 
           <div className="order-3 xl:col-span-1 flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1489,7 +1519,7 @@ export const CEOMonitoringView: React.FC = () => {
                   <div className="text-[11px] text-slate-400">Rack count by capacity</div>
                 </div>
               </div>
-              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{formatNumber(rackDistribution.total)}</div><button type="button" onClick={() => void exportRackReport()} disabled={exportingRackReport} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export rack report"><Download className="h-3 w-3" />{exportingRackReport ? 'Exporting...' : 'Export Rack Report'}</button></div>
+              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{unavailableSections.has('Rack breakdown') ? 'Unavailable' : formatNumber(rackDistribution.total)}</div><button type="button" onClick={() => void exportRackReport()} disabled={exportingRackReport} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export rack report"><Download className="h-3 w-3" />{exportingRackReport ? 'Exporting...' : 'Export Rack Report'}</button></div>
             </div>
 
             <div className="mb-3 flex flex-wrap gap-2 text-[10px]">
@@ -1505,7 +1535,7 @@ export const CEOMonitoringView: React.FC = () => {
               ))}
             </div>
 
-            <DistributionDonut
+            {unavailableSections.has('Rack breakdown') ? <div className="grid min-h-[220px] place-items-center text-sm text-amber-700">Rack details could not be refreshed.</div> : <DistributionDonut
               distribution={rackDistribution}
               ariaLabel="Rack status distribution"
               showShare
@@ -1519,7 +1549,7 @@ export const CEOMonitoringView: React.FC = () => {
               donutMarginTop
               balancedVerticalMargin
               dropdowns={makeDonutDropdowns('rack', rackDistribution.rows, rackSerialDetailMap)}
-            />
+            />}
           </div>
 
           <div className="order-4 xl:col-span-1 flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1577,7 +1607,7 @@ export const CEOMonitoringView: React.FC = () => {
                   <div className="text-[11px] text-slate-400">Module count by configuration</div>
                 </div>
               </div>
-              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{formatNumber(moduleDistribution.total)}</div><button type="button" onClick={() => void exportModuleReport()} disabled={exportingModules} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export module report"><Download className="h-3 w-3" />{exportingModules ? 'Exporting...' : 'Export Module Report'}</button></div>
+              <div className="flex items-center gap-2"><div className="text-[18px] font-extrabold text-slate-900">{unavailableSections.has('Modules') ? 'Unavailable' : formatNumber(moduleDistribution.total)}</div><button type="button" onClick={() => void exportModuleReport()} disabled={exportingModules} className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60" title="Export module report"><Download className="h-3 w-3" />{exportingModules ? 'Exporting...' : 'Export Module Report'}</button></div>
             </div>
 
             <div className="mb-3 flex flex-wrap gap-2 text-[10px]">
@@ -1593,7 +1623,7 @@ export const CEOMonitoringView: React.FC = () => {
               ))}
             </div>
 
-            <DistributionDonut
+            {unavailableSections.has('Modules') ? <div className="grid min-h-[220px] place-items-center text-sm text-amber-700">Module details could not be refreshed.</div> : <DistributionDonut
               distribution={moduleDistribution}
               ariaLabel="Module distribution"
               showShare
@@ -1607,7 +1637,7 @@ export const CEOMonitoringView: React.FC = () => {
               donutMarginTop
               balancedVerticalMargin
               dropdowns={makeDonutDropdowns('module', moduleDistribution.rows, moduleSerialDetailMap)}
-            />
+            />}
           </div>
 
           <div className="order-6 xl:col-span-1 flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1739,7 +1769,7 @@ export const CEOMonitoringView: React.FC = () => {
                   <div className="text-[11px] text-slate-400">BMS / BMU status split</div>
                 </div>
               </div>
-              <div className="text-[18px] font-extrabold text-slate-900">{formatNumber(controllerInventoryDistribution.total)}</div>
+              <div className="text-[18px] font-extrabold text-slate-900">{unavailableSections.has('Controllers') ? 'Unavailable' : formatNumber(controllerInventoryDistribution.total)}</div>
             </div>
 
             <div className="mb-3 flex flex-wrap gap-2 text-[10px]">
@@ -1755,7 +1785,7 @@ export const CEOMonitoringView: React.FC = () => {
               ))}
             </div>
 
-            <DistributionDonut
+            {unavailableSections.has('Controllers') ? <div className="grid min-h-[220px] place-items-center text-sm text-amber-700">Controller details could not be refreshed.</div> : <DistributionDonut
               distribution={controllerInventoryDistribution}
               ariaLabel="Controller inventory distribution"
               showShare
@@ -1769,7 +1799,7 @@ export const CEOMonitoringView: React.FC = () => {
               donutMarginTop
               balancedVerticalMargin
               dropdowns={makeDonutDropdowns('controller', controllerInventoryDistribution.rows, controllerSerialDetailMap)}
-            />
+            />}
           </div>
 
         </div>

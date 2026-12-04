@@ -415,14 +415,12 @@ export const downloadWarehouseReport = (
   );
   const warehouseRackRows = racks
     .map(rack => {
-      const rawLocation = String(rack.location || (rack as any).warehouseLocation || (rack as any).warehouse_location || '').trim();
-      const rackTemplateCode = String(rack.rackTemplateCode || (rack as any).rack_template_code || '').toUpperCase();
       return {
         rack,
-        location: entityLocation(`RACK:${rack.id}`, rack) || (rackTemplateCode === 'RACK_25KWH' ? rawLocation || 'Unassigned' : ''),
+        location: entityLocation(`RACK:${rack.id}`, rack),
       };
     })
-    .filter(({ location }) => Boolean(location))
+    .filter(({ rack, location }) => Boolean(location) && String(rack.status || '').toUpperCase() !== 'SOLD')
     .sort((left, right) => left.location.localeCompare(right.location));
 
   warehouseRackRows.forEach(({ rack, location }) => {

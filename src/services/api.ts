@@ -488,20 +488,32 @@ async function loadWarehouseLocationSnapshot() {
     }
   };
 
-  const [warehouseResult, moduleCells, modulesResult, batteriesResult, rackPacksResult, racksResult, cellsResult] = await Promise.all([
-    fetchAllRows((from, to) => rawSupabase.from('warehouse_movements').select('entity_type, entity_id, to_location, moved_at').order('moved_at', { ascending: false }).range(from, to)),
-    fetchAllRows((from, to) => warehouseSupabase.from('module_cells').select('cell_id, module_id').range(from, to)),
-    fetchAllRows((from, to) => rawSupabase.from('modules').select('id, serial_number, battery_id').range(from, to)),
-    fetchAllRows((from, to) => rawSupabase.from('batteries').select('id, serial_number, product_templates(name, capacity_kwh)').range(from, to)),
-    fetchAllRows((from, to) => rawSupabase.from('rack_packs').select('battery_id, rack_id').range(from, to)),
-    fetchAllRows((from, to) => rawSupabase.from('racks').select('id, serial_number, qr_code, rack_template_code, location, status').range(from, to)),
-    fetchAllRows((from, to) => warehouseSupabase.from('cells').select('id, lifecycle_status, status, reserved_for_battery_id, internal_serial, supplier_barcode, grade, created_at, issued_to_person, issued_to_department, issued_by, issued_at').range(from, to)),
-  ]);
-  const warehouseMoves = warehouseResult.data || [];
-  const modules = modulesResult.data || [];
-  const batteries = batteriesResult.data || [];
-  const rackPacks = rackPacksResult.data || [];
-  const racks = racksResult.data || [];
+  const warehouseRequests = [
+    { name: 'warehouse_movements', load: () => fetchAllRows((from, to) => rawSupabase.from('warehouse_movements').select('entity_type, entity_id, to_location, moved_at').order('moved_at', { ascending: false }).range(from, to)) },
+    { name: 'module_cells', load: () => fetchAllRows((from, to) => warehouseSupabase.from('module_cells').select('cell_id, module_id').range(from, to)) },
+    { name: 'modules', load: () => fetchAllRows((from, to) => rawSupabase.from('modules').select('id, serial_number, battery_id').range(from, to)) },
+    { name: 'batteries', load: () => fetchAllRows((from, to) => rawSupabase.from('batteries').select('id, serial_number, product_templates(name, capacity_kwh)').range(from, to)) },
+    { name: 'rack_packs', load: () => fetchAllRows((from, to) => rawSupabase.from('rack_packs').select('battery_id, rack_id').range(from, to)) },
+    { name: 'racks', load: () => fetchAllRows((from, to) => rawSupabase.from('racks').select('id, serial_number, qr_code, rack_template_code, location, status').range(from, to)) },
+    { name: 'cells', load: () => fetchAllRows((from, to) => warehouseSupabase.from('cells').select('id, lifecycle_status, status, reserved_for_battery_id, internal_serial, supplier_barcode, grade, created_at, issued_to_person, issued_to_department, issued_by, issued_at').range(from, to)) },
+  ] as const;
+  const warehouseResults = await Promise.allSettled(warehouseRequests.map(request => request.load()));
+  const warehouseFailures = warehouseResults.flatMap((result, index) => {
+    if (result.status === 'fulfilled') return [];
+    const error = result.reason as any;
+    return [{
+      request: warehouseRequests[index].name,
+      code: typeof error?.code === 'string' ? error.code : undefined,
+      status: typeof error?.status === 'number' ? error.status : undefined,
+      message: String(error?.message || 'Request failed').replace(/(Bearer\s+)\S+/gi, '$1[redacted]').slice(0, 180),
+    }];
+  });
+  if (warehouseFailures.length) {
+    const error = new Error(`Warehouse detail requests failed: ${warehouseFailures.map(item => item.request).join(', ')}`);
+    (error as any).requestFailures = warehouseFailures;
+    throw error;
+  }
+  const [warehouseMoves, moduleCells, modules, batteries, rackPacks, racks, cellsResult] = warehouseResults.map(result => (result as PromiseFulfilledResult<any[]>).value);
   const rackById = new Map((racks || []).map((rack: any) => [String(rack.id), rack]));
   const lifecycleByCellId = new Map<string, string>((cellsResult || []).map((cell: any) => [
     String(cell.id),
@@ -994,10 +1006,10 @@ export const api = {
     dashboardStatsRequest = request;
     try {
       const value = await promise;
-      if (dashboardStatsRequest === request) {
+      if (dashboardStatsRequest === request && !value?.loadIssues?.length) {
         dashboardStatsCache = { key: cacheKey, value, expiresAt: Date.now() + 30000 };
       }
-      if (dashboardStatsRequest === request && !startDate && !endDate && typeof window !== 'undefined') {
+      if (dashboardStatsRequest === request && !value?.loadIssues?.length && !startDate && !endDate && typeof window !== 'undefined') {
         try {
           writeDashboardStatsCache(window.localStorage, value);
         } catch {
@@ -1012,6 +1024,8 @@ export const api = {
 
   async loadDashboardStats(startDate?: string, endDate?: string, onSummary?: (stats: any) => void): Promise<any> {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const dashboardCacheKey = `${startDate || ''}:${endDate || ''}`;
+    const previousDashboardStats = dashboardStatsCache?.key === dashboardCacheKey ? dashboardStatsCache.value : null;
 
     try {
       const applyDateRange = (query: any, field = 'created_at') => {
@@ -1040,20 +1054,21 @@ export const api = {
         .select('id, internal_serial, supplier_barcode')
         .not('issued_to_person', 'is', null))
         .then(data => ({ data }));
-      const detailDataPromise = Promise.all([
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))'))),
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)'))),
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,required_pack_count,required_pack_template_code,created_at,serial_number'))),
-        fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('rack_id,battery_id,battery:batteries(product_templates(capacity_kwh))')),
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,status,lifecycle_status,serial_number,product_templates(capacity_kwh)').or('lifecycle_status.eq.SOLD,status.eq.DISPATCHED'))),
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,serial_number').eq('status', 'SOLD'))),
-        fetchAllQueryRows(() => applyDateRange(rawSupabase.from('cells').select('id,reserved_for_battery_id').eq('lifecycle_status', 'SOLD'))),
-        fetchAllQueryRows(() => rawSupabase.from('module_cells').select('cell_id,module:modules(battery_id)')),
-        fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('battery_id,rack_id,rack:racks(status)')),
-        fetchAllQueryRows(() => rawSupabase.from('quarantine_records').select('entity_id,entity_type,status,disposed_of_as')),
-        fetchAllQueryRows(() => rawSupabase.from('bms_units').select('id,status,serial_number,reserved_for_battery_id')),
-        fetchAllQueryRows(() => rawSupabase.from('bmu_units').select('id,status,serial_number,reserved_for_battery_id')),
-      ]);
+      const detailRequests = [
+        { name: 'modules', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))'))) },
+        { name: 'batteries', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)'))) },
+        { name: 'racks', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,required_pack_count,required_pack_template_code,created_at,serial_number'))) },
+        { name: 'rack_packs', load: () => fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('rack_id,battery_id,battery:batteries(product_templates(capacity_kwh))')) },
+        { name: 'sold_batteries', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,status,lifecycle_status,serial_number,product_templates(capacity_kwh)').or('lifecycle_status.eq.SOLD,status.eq.DISPATCHED'))) },
+        { name: 'sold_racks', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,serial_number').eq('status', 'SOLD'))) },
+        { name: 'sold_cells', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('cells').select('id,reserved_for_battery_id').eq('lifecycle_status', 'SOLD'))) },
+        { name: 'module_cells', load: () => fetchAllQueryRows(() => rawSupabase.from('module_cells').select('cell_id,module:modules(battery_id)')) },
+        { name: 'rack_pack_status', load: () => fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('battery_id,rack_id,rack:racks(status)')) },
+        { name: 'quarantine_records', load: () => fetchAllQueryRows(() => rawSupabase.from('quarantine_records').select('entity_id,entity_type,status,disposed_of_as')) },
+        { name: 'bms_units', load: () => fetchAllQueryRows(() => rawSupabase.from('bms_units').select('id,status,serial_number,reserved_for_battery_id')) },
+        { name: 'bmu_units', load: () => fetchAllQueryRows(() => rawSupabase.from('bmu_units').select('id,status,serial_number,reserved_for_battery_id')) },
+      ] as const;
+      const detailDataPromise = Promise.allSettled(detailRequests.map(request => request.load()));
       const [summaryResult, issuedCellsResult] = await Promise.all([
         dashboardSummaryPromise,
         issuedCellsPromise.then(res => res, () => ({ data: [] })),
@@ -1106,8 +1121,43 @@ export const api = {
         },
       });
 
-      const detailData = await detailDataPromise;
-      const warehouseLocations = await warehouseLocationPromise;
+      const detailResults = await detailDataPromise;
+      const detailFailures = detailResults.flatMap((result, index) => {
+        if (result.status === 'fulfilled') return [];
+        const requestError = result.reason as any;
+        return [{
+          request: detailRequests[index].name,
+          code: typeof requestError?.code === 'string' ? requestError.code : undefined,
+          status: typeof requestError?.status === 'number' ? requestError.status : undefined,
+          message: String(requestError?.message || 'Request failed').replace(/(Bearer\s+)\S+/gi, '$1[redacted]').slice(0, 180),
+        }];
+      });
+      if (detailFailures.length) console.warn('[CEO dashboard] Detail requests failed', detailFailures);
+      const detailData = detailResults.map(result => ({
+        data: result.status === 'fulfilled' ? result.value : undefined,
+      }));
+      let warehouseLocations: any;
+      let warehouseFailure: any[] = [];
+      let warehouseUnavailable = false;
+      try {
+        warehouseLocations = await warehouseLocationPromise;
+      } catch (warehouseError: any) {
+        warehouseUnavailable = true;
+        warehouseFailure = Array.isArray(warehouseError?.requestFailures)
+          ? warehouseError.requestFailures
+          : [{ request: 'warehouse_location_snapshot', message: String(warehouseError?.message || 'Request failed').slice(0, 180) }];
+        console.warn('[CEO dashboard] Warehouse detail requests failed', warehouseFailure);
+        warehouseLocations = warehouseLocationCache?.value;
+        if (!warehouseLocations) {
+          warehouseLocations = {
+            locationByCell: new Map(), latestByEntity: new Map(),
+            warehouseRackCounts: { KARACHI: 0, LAHORE: 0 }, warehouseRackTypeCounts: [],
+            warehouseBatteryCounts: { KARACHI: 0, LAHORE: 0 }, warehouseBatteryTypeCounts: [],
+            warehouseStatusSerialNumbers: { 'Karachi Racks': [], 'Lahore Racks': [], 'Karachi Battery Packs': [], 'Lahore Battery Packs': [] },
+            rackCellCount: 0, cells: [],
+          };
+        }
+      }
       const { latestByEntity, warehouseStatusSerialNumbers } = warehouseLocations;
       const liveCells = warehouseLocations.cells || [];
       const [{ data: liveModules }, { data: liveBatteries }, { data: liveRacks }, { data: liveRackPacks }, { data: soldBatteries }, { data: soldRacks }, { data: soldCells }, { data: soldModuleCells }, { data: soldRackPacks }, { data: reusableRecords }, { data: liveBms }, { data: liveBmus }] = detailData;
@@ -1464,8 +1514,14 @@ export const api = {
         string,
         { value: number; capacityKwh: number; rackTypes: Map<string, { value: number; capacityKwh: number }> },
       ]>;
-      // Use data from RPC - it's already optimized at database level
-      return {
+      // Use data from RPC - it's already optimized at database level.
+      const unavailableSections = new Set<string>();
+      if (warehouseUnavailable) unavailableSections.add('Warehouse');
+      if (detailFailures.some(item => ['modules'].includes(item.request))) unavailableSections.add('Modules');
+      if (detailFailures.some(item => ['racks', 'rack_packs'].includes(item.request))) unavailableSections.add('Rack breakdown');
+      if (detailFailures.some(item => ['bms_units', 'bmu_units'].includes(item.request))) unavailableSections.add('Controllers');
+      if (detailFailures.some(item => ['sold_batteries', 'sold_racks', 'sold_cells', 'module_cells', 'rack_pack_status'].includes(item.request))) unavailableSections.add('Sales');
+      const result: any = {
         inventory: {
           ...(data?.inventory || {
             totalCells: 0, availableCells: 0, usedCells: 0, reservedCells: 0,
@@ -1484,7 +1540,7 @@ export const api = {
         },
         quality: data?.quality || { firstPassYieldPercent: 0, quarantinedCount: 0 },
         orders: data?.orders || { total: 0, inProcess: 0, completed: 0, planned: 0 },
-        production: { ...(data?.production || {}), capacityProducedKwh },
+        production: { ...(data?.production || {}), capacityProducedKwh: detailFailures.some(item => item.request === 'batteries') ? Number(data?.production?.capacityProducedKwh || 0) : capacityProducedKwh },
         kpis: data?.kpis || {
           totalCellsInInventory: data?.inventory?.totalCells || 0,
           availableCells: data?.inventory?.availableCells || 0,
@@ -1521,28 +1577,36 @@ export const api = {
         },
         cellBuckets,
         cellTotal: dashboardCells.length,
-        moduleTotal: liveModules?.length || 0,
-        moduleStatusBuckets: moduleProgressBuckets,
-        moduleProgressBuckets,
-        moduleTypeBuckets: liveModuleTypeBuckets,
-        batteryStatusBuckets: batteryProgressBuckets,
-        batteryPackTotal: liveBatteries?.length || 0,
-        soldBatteryCapacityKwh,
-        soldRackCapacityKwh,
-        soldCellCapacityKwh,
-        soldBatteryCellCount,
-        soldRackCellCount,
-        soldBatteryPackCount,
-        soldCellCount,
-        completedBatteriesTotal: (liveBatteries || []).filter((battery: any) => ['FINISHED', 'RELEASED', 'DISPATCHED', 'WAREHOUSE'].includes(String(battery.status || '').toUpperCase())).length,
-        producedCategoryBuckets,
-        batteryPackBuckets: livePackBuckets,
+        moduleTotal: detailFailures.some(item => item.request === 'modules')
+          ? Number(data?.moduleStatusBuckets?.reduce((total: number, row: any) => total + Number(row?.value || 0), 0) || previousDashboardStats?.moduleTotal || 0)
+          : liveModules?.length || 0,
+        moduleStatusBuckets: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleStatusBuckets ?? data?.moduleStatusBuckets ?? [] : moduleProgressBuckets,
+        moduleProgressBuckets: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleProgressBuckets ?? data?.moduleStatusBuckets ?? [] : moduleProgressBuckets,
+        moduleTypeBuckets: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleTypeBuckets : liveModuleTypeBuckets,
+        batteryStatusBuckets: detailFailures.some(item => item.request === 'batteries') ? data?.batteryStatusBuckets ?? previousDashboardStats?.batteryStatusBuckets ?? [] : batteryProgressBuckets,
+        batteryPackTotal: detailFailures.some(item => item.request === 'batteries')
+          ? Number(data?.batteryPackBuckets?.reduce((total: number, row: any) => total + Number(row?.value || 0), 0) ?? previousDashboardStats?.batteryPackTotal ?? 0)
+          : liveBatteries?.length || 0,
+        soldBatteryCapacityKwh: previousDashboardStats?.soldBatteryCapacityKwh ?? soldBatteryCapacityKwh,
+        soldRackCapacityKwh: previousDashboardStats?.soldRackCapacityKwh ?? soldRackCapacityKwh,
+        soldCellCapacityKwh: previousDashboardStats?.soldCellCapacityKwh ?? soldCellCapacityKwh,
+        soldBatteryCellCount: previousDashboardStats?.soldBatteryCellCount ?? soldBatteryCellCount,
+        soldRackCellCount: previousDashboardStats?.soldRackCellCount ?? soldRackCellCount,
+        soldBatteryPackCount: detailFailures.some(item => item.request === 'sold_batteries' || item.request === 'rack_pack_status')
+          ? previousDashboardStats?.soldBatteryPackCount
+          : soldBatteryPackCount,
+        soldCellCount: detailFailures.some(item => item.request === 'sold_cells') ? previousDashboardStats?.soldCellCount ?? data?.inventory?.soldCells : soldCellCount,
+        completedBatteriesTotal: detailFailures.some(item => item.request === 'batteries')
+          ? Number(data?.production?.completedBatteries ?? previousDashboardStats?.completedBatteriesTotal ?? 0)
+          : (liveBatteries || []).filter((battery: any) => ['FINISHED', 'RELEASED', 'DISPATCHED', 'WAREHOUSE'].includes(String(battery.status || '').toUpperCase())).length,
+        producedCategoryBuckets: detailFailures.some(item => ['racks', 'rack_packs'].includes(item.request)) ? previousDashboardStats?.producedCategoryBuckets : producedCategoryBuckets,
+        batteryPackBuckets: detailFailures.some(item => item.request === 'batteries') ? data?.batteryPackBuckets ?? previousDashboardStats?.batteryPackBuckets ?? [] : livePackBuckets,
         batteryPackTrend: liveBatteryPackTrend.some((point: any) => point.series.some((item: any) => item.value > 0))
           ? liveBatteryPackTrend
           : (Array.isArray(data?.batteryPackTrend) ? data.batteryPackTrend : []),
-        moduleTypeTrend,
-        soldRackSerialNumbers: (soldRacks || []).map((rack: any) => normalizeRackSerial(rack.serial_number || rack.serialNumber)).filter(Boolean),
-        soldBatterySerialNumbers: (soldBatteries || [])
+        moduleTypeTrend: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleTypeTrend : moduleTypeTrend,
+        soldRackSerialNumbers: detailFailures.some(item => item.request === 'sold_racks') ? previousDashboardStats?.soldRackSerialNumbers : (soldRacks || []).map((rack: any) => normalizeRackSerial(rack.serial_number || rack.serialNumber)).filter(Boolean),
+        soldBatterySerialNumbers: detailFailures.some(item => item.request === 'sold_batteries' || item.request === 'rack_pack_status') ? previousDashboardStats?.soldBatterySerialNumbers : (soldBatteries || [])
           .filter((battery: any) => !soldRackBatteryIds.has(String(battery.id || '')))
           .map((battery: any) => normalizeBatterySerial(battery.serial_number || battery.serialNumber)).filter(Boolean),
         warehouseStatusSerialNumbers,
@@ -1551,15 +1615,19 @@ export const api = {
         moduleSerialNumbersByLabel,
         cellStatusSerialNumbersByLabel,
         damageReusableSerialNumbers,
-        bmsBuckets: Array.from(bmsBuckets.entries()).map(([label, value]) => ({ label, value })),
-        bmuBuckets: Array.from(bmuBuckets.entries()).map(([label, value]) => ({ label, value })),
+        bmsBuckets: detailFailures.some(item => item.request === 'bms_units') ? previousDashboardStats?.bmsBuckets : Array.from(bmsBuckets.entries()).map(([label, value]) => ({ label, value })),
+        bmuBuckets: detailFailures.some(item => item.request === 'bmu_units') ? previousDashboardStats?.bmuBuckets : Array.from(bmuBuckets.entries()).map(([label, value]) => ({ label, value })),
         bmsSerialNumbersByLabel: bmsSerialDetailMap,
         bmuSerialNumbersByLabel: bmuSerialDetailMap,
         reusableCellCount: reusableCellIds.size,
         reusableCellIds: Array.from(reusableCellIds),
         controllerSerialNumbersByLabel,
-        rackTotal: liveRacks?.length || 0,
-        rackStatusBuckets: rackStatusEntries.map(([label, values]) => ({
+        rackTotal: detailFailures.some(item => item.request === 'racks')
+          ? Number(data?.rackStatusBuckets?.reduce((total: number, row: any) => total + Number(row?.value || 0), 0) ?? previousDashboardStats?.rackTotal ?? 0)
+          : liveRacks?.length || 0,
+        rackStatusBuckets: detailFailures.some(item => item.request === 'racks')
+          ? previousDashboardStats?.rackStatusBuckets ?? data?.rackStatusBuckets ?? []
+          : rackStatusEntries.map(([label, values]) => ({
           label,
           value: values.value,
           capacityKwh: values.capacityKwh,
@@ -1567,7 +1635,24 @@ export const api = {
         })),
         inventoryIdsByStatus,
         quarantineOpenCount: data?.inventory?.quarantinedCells || 0,
+        loadIssues: [...detailFailures, ...warehouseFailure],
+        unavailableSections: Array.from(unavailableSections),
       };
+      if (detailFailures.some(item => item.request === 'batteries')) {
+        result.production = { ...result.production, capacityProducedKwh: Number(data?.production?.capacityProducedKwh ?? previousDashboardStats?.production?.capacityProducedKwh ?? 0) };
+      }
+      if (warehouseUnavailable && previousDashboardStats?.inventory) {
+        for (const key of ['karachiWarehouseCells', 'lahoreWarehouseCells', 'karachiWarehouseRacks', 'lahoreWarehouseRacks', 'karachiWarehouseBatteries', 'lahoreWarehouseBatteries', 'warehouseRackTypeCounts', 'warehouseBatteryTypeCounts', 'rackCellCount']) {
+          if (previousDashboardStats.inventory[key] !== undefined) result.inventory[key] = previousDashboardStats.inventory[key];
+        }
+      }
+      if (detailFailures.some(item => ['sold_batteries', 'sold_racks', 'sold_cells', 'module_cells', 'rack_pack_status'].includes(item.request))) {
+        for (const key of ['soldBatteryPackCount', 'soldRackSerialNumbers', 'soldBatterySerialNumbers', 'soldBatteryCapacityKwh', 'soldRackCapacityKwh', 'soldCellCapacityKwh', 'soldBatteryCellCount', 'soldRackCellCount']) {
+          if (previousDashboardStats?.[key] !== undefined) result[key] = previousDashboardStats[key];
+          else delete result[key];
+        }
+      }
+      return result;
     } catch (error) {
       console.error('Error fetching dashboard stats:', error);
       throw error;
@@ -6287,6 +6372,54 @@ export const api = {
     }
     const { error } = await rawSupabase.rpc('delete_rack_transaction', { p_rack_id: rackId });
     if (error) throw error;
+  },
+
+  // Admin Recycle Bin RPCs
+  async getRecycleBinSummary(): Promise<{
+    total_deleted: number;
+    deleted_cells: number;
+    deleted_modules: number;
+    deleted_batteries: number;
+    deleted_racks: number;
+  }> {
+    if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await rawSupabase.rpc('get_recycle_bin_summary');
+    if (error) throw error;
+    return data || { total_deleted: 0, deleted_cells: 0, deleted_modules: 0, deleted_batteries: 0, deleted_racks: 0 };
+  },
+
+  async getRecycleBinRecords(params: {
+    search?: string;
+    tableName?: string;
+    date?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<any[]> {
+    if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await rawSupabase.rpc('get_recycle_bin_records', {
+      p_search: params.search || null,
+      p_table_name: params.tableName || null,
+      p_date: params.date || null,
+      p_limit: params.limit ?? 25,
+      p_offset: params.offset ?? 0,
+    });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async previewRecycleBinRestore(historyId: number): Promise<any> {
+    if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await rawSupabase.rpc('preview_recycle_bin_restore', { p_history_id: historyId });
+    if (error) throw error;
+    return data;
+  },
+
+  async restoreRecycleBinRecord(historyId: number): Promise<any> {
+    if (!rawSupabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await rawSupabase.rpc('restore_recycle_bin_record', { p_history_id: historyId });
+    if (error) throw error;
+    clearDashboardStatsCache();
+    return data;
   },
 
   async scrapEntity(entityType: 'CELL' | 'MODULE' | 'BATTERY' | 'RACK', entityId: string, reason: string): Promise<any> {

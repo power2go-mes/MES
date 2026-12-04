@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 export type NavView =
   | 'dashboard'
   | 'ceo-monitoring'
+  | 'floor-monitoring'
   | 'production-flow'
   | 'container-floor'
   | 'production'
@@ -21,6 +22,7 @@ export type NavView =
   | 'scrap'
   | 'audit'
   | 'security'
+  | 'recycle-bin'
   | 'warehouse'
   | 'sold';
 
