@@ -2044,7 +2044,7 @@ export const api = {
         existingSerialRows.push(...(serialPage || []));
         if (!serialPage || serialPage.length < 1000) break;
       }
-      const usedSerials = new Set(existingSerialRows.map((row: any) => String(row.serial_number).toUpperCase()));
+      const usedSerials = new Set(existingSerialRows.map((row: any) => String(row.serialNumber || row.serial_number || '').toUpperCase()).filter(Boolean));
       const batchSerials = new Set<string>();
       const plannedSerials = params.batchPlan.batteries.map((plan: any) => String(plan.batterySerial || '').trim().toUpperCase()).filter(Boolean);
       const duplicatePlannedSerials = plannedSerials.filter((serial: string, index: number) => plannedSerials.indexOf(serial) !== index);

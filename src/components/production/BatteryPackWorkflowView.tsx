@@ -496,7 +496,11 @@ export const BatteryPackWorkflowView: React.FC = () => {
       );
       return;
     }
-    if (!normalizedSerial.includes(capacityToken)) {
+    const hasValidCapacityToken =
+      normalizedSerial.includes(capacityToken) ||
+      ((capacityToken === "7.5KWH" || capacityToken === "8KWH") &&
+        (normalizedSerial.includes("7.5KWH") || normalizedSerial.includes("8KWH")));
+    if (!hasValidCapacityToken) {
       addNotification(
         "error",
         "Serial update failed",
