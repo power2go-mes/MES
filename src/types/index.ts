@@ -327,6 +327,7 @@ export interface ModuleItem {
   assignedBatterySerial?: string;
   moduleIndex: number; // 0, 1, ...
   cells: CellItem[];
+  cellCount?: number;
   matchingScore: number; // 0-100%
   matchingMetrics: {
     avgCapacityAh: number;

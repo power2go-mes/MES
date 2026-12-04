@@ -2548,7 +2548,7 @@ export const api = {
     }
   },
 
-  async getCells(params?: { ids?: string[]; status?: string; lifecycleStatus?: string; search?: string; limit?: number; offset?: number; usedOnly?: boolean; includeBatterySerial?: boolean; fields?: string }): Promise<CellItem[]> {
+  async getCells(params?: { ids?: string[]; status?: string; lifecycleStatus?: string; search?: string; exactSearch?: boolean; limit?: number; offset?: number; usedOnly?: boolean; includeBatterySerial?: boolean; fields?: string }): Promise<CellItem[]> {
     const pageSize = 1000;
     const requestedLimit = params?.limit && params.limit > 0 ? params.limit : undefined;
     const requestedOffset = params?.offset && params.offset > 0 ? params.offset : 0;
@@ -2592,8 +2592,13 @@ export const api = {
         query = query.or('reserved_for_battery_id.not.is.null,reserved_for_order_id.not.is.null');
       }
       if (params?.search && typeof params.search === 'string') {
-        const q = params.search.toLowerCase();
-        query = query.or(`internal_serial.ilike.%${q}%,supplier_barcode.ilike.%${q}%,pallet_number.ilike.%${q}%,box_number.ilike.%${q}%`);
+        const q = params.search.trim();
+        if (params.exactSearch && /^[a-zA-Z0-9._-]+$/.test(q)) {
+          query = query.or(`internal_serial.eq.${q},supplier_barcode.eq.${q},pallet_number.eq.${q},box_number.eq.${q}`);
+        } else {
+          const contains = q.toLowerCase().replace(/[%(),]/g, ' ');
+          query = query.or(`internal_serial.ilike.%${contains}%,supplier_barcode.ilike.%${contains}%,pallet_number.ilike.%${contains}%,box_number.ilike.%${contains}%`);
+        }
       }
 
       const end = requestedLimit === undefined
@@ -3062,7 +3067,7 @@ export const api = {
   },
 
   async getModules(params?: { ids?: string[]; limit?: number; offset?: number; includeCells?: boolean; search?: string; status?: string }): Promise<ModuleItem[]> {
-    let query = supabase.from('modules').select(params?.includeCells === false ? 'id,serial_number,battery_id,module_type,lifecycle_status,status,issued_to_person,issued_to_department,issued_by,issued_at' : '*').order('created_at', { ascending: false });
+    let query = supabase.from('modules').select(params?.includeCells === false ? 'id,serial_number,battery_id,module_type,lifecycle_status,status,issued_to_person,issued_to_department,issued_by,issued_at,module_cells(count)' : '*').order('created_at', { ascending: false });
     if (params?.ids) query = query.in('id', params.ids);
     if (params?.search) {
       const value = params.search.trim().replace(/[%(),]/g, ' ');
@@ -3091,6 +3096,8 @@ export const api = {
     if (moduleIds.length === 0 || params?.includeCells === false) {
       return modules.map(module => toAppValue({
         ...module,
+        cellCount: Number(module.module_cells?.[0]?.count ?? 0),
+        cells: [],
         assignedBatterySerial: batterySerialById.get(moduleBatteryId(module)) || undefined,
       })) as ModuleItem[];
     }
@@ -5891,7 +5898,7 @@ export const api = {
     for (let offset = requestedLimit === undefined ? 0 : requestedOffset; ; offset += pageSize) {
       let query = supabase
         .from('racks')
-        .select(`${params?.summaryOnly ? 'id,serial_number,qr_code,rack_template_code,location,status,created_at,issued_to_person,issued_to_department,issued_by,issued_at,shell_template_id,shell_type,voltage_type,actual_capacity_kwh,installed_pack_count,max_pack_capacity' : '*'}, rack_packs(battery_id, pack_slot_index)`)
+        .select(`${params?.summaryOnly ? 'id,serial_number,qr_code,rack_template_code,required_pack_count,required_pack_template_code,location,status,created_at,issued_to_person,issued_to_department,issued_by,issued_at,shell_template_id,shell_type,voltage_type,actual_capacity_kwh,installed_pack_count,max_pack_capacity' : '*'}, rack_packs(battery_id, pack_slot_index)`)
         .order('created_at', { ascending: false });
       if (params?.ids) query = query.in('id', params.ids);
       if (params?.search) {
@@ -5912,7 +5919,7 @@ export const api = {
       if (rackIds.length > 0) {
         const { data: reports, error: reportsError } = await supabase
           .from('rack_inspection_reports')
-          .select('*')
+          .select('id,rack_id,rack_serial,pack_socs,pack_voltages,pack_currents,cycle1_charged_kwh,cycle1_discharged_kwh,cycle2_charged_kwh,cycle2_discharged_kwh,solis_bms_comm,pdf_file_name,pdf_file_size,created_at,created_by')
           .in('rack_id', rackIds);
         if (reportsError) throw reportsError;
         if (reports && Array.isArray(reports)) {
@@ -5933,7 +5940,6 @@ export const api = {
                 solisBmsComm: rep.solisBmsComm || rep.solis_bms_comm,
                 pdfFileName: rep.pdfFileName || rep.pdf_file_name,
                 pdfFileSize: rep.pdfFileSize || rep.pdf_file_size,
-                pdfDataUrl: rep.pdfDataUrl || rep.pdf_data_url,
                 createdAt: rep.createdAt || rep.created_at,
                 createdBy: rep.createdBy || rep.created_by,
               });
@@ -6303,6 +6309,23 @@ export const api = {
     return toAppValue(data);
   },
 
+  async getRackInspectionReportPdf(rackId: string): Promise<Pick<RackInspectionReport, 'pdfFileName' | 'pdfFileSize' | 'pdfDataUrl'> | null> {
+    const { data, error } = await supabase
+      .from('rack_inspection_reports')
+      .select('pdf_file_name,pdf_file_size,pdf_data_url')
+      .eq('rack_id', rackId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    return {
+      pdfFileName: data.pdf_file_name,
+      pdfFileSize: data.pdf_file_size,
+      pdfDataUrl: data.pdf_data_url,
+    };
+  },
+
   async saveRackInspectionReport(rackId: string, report: Partial<RackInspectionReport>): Promise<RackInspectionReport> {
     const { data: sessionData } = await rawSupabase?.auth.getSession() || { data: { session: null } };
     const response = await fetch(`/api/racks/${encodeURIComponent(rackId)}/inspection-report`, {
@@ -6419,7 +6442,7 @@ export const api = {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('restore_recycle_bin_record', { p_history_id: historyId });
     if (error) throw error;
-    clearDashboardStatsCache();
+    dashboardStatsCache = null;
     return data;
   },
 

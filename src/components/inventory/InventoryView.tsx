@@ -308,10 +308,10 @@ export const InventoryView: React.FC = () => {
         setInventoryPage(page);
       } else if (activeTab === 'MODULES') {
         const res = hasCachedStatusIds
-          ? statusPageIds.length > 0 ? await api.getModules({ ids: statusPageIds }) : []
+          ? statusPageIds.length > 0 ? await api.getModules({ ids: statusPageIds, includeCells: false }) : []
           : statusFilter
-            ? await fetchAllInventoryPages((limit, offset) => api.getModules({ limit, offset, search }))
-          : await api.getModules({ limit: pageSize, offset: page * pageSize, search });
+            ? await fetchAllInventoryPages((limit, offset) => api.getModules({ limit, offset, search, includeCells: false }))
+          : await api.getModules({ limit: pageSize, offset: page * pageSize, search, includeCells: false });
         setModules(previous => append ? [...previous, ...res] : res);
         moreAvailable = hasCachedStatusIds ? (page + 1) * pageSize < cachedStatusIds.length : !statusFilter && res.length === pageSize;
         setHasMoreInventory(moreAvailable);
@@ -336,9 +336,9 @@ export const InventoryView: React.FC = () => {
         const [res, warehouseStatuses] = await Promise.all([
           statusFilter
             ? hasCachedStatusIds
-              ? statusPageIds.length > 0 ? api.getRacks({ ids: statusPageIds, limit: pageSize }) : Promise.resolve([])
-              : fetchAllInventoryPages((limit, offset) => api.getRacks({ limit, offset, search }))
-            : api.getRacks({ limit: pageSize, offset: page * pageSize, search }),
+              ? statusPageIds.length > 0 ? api.getRacks({ ids: statusPageIds, limit: pageSize, summaryOnly: true }) : Promise.resolve([])
+              : fetchAllInventoryPages((limit, offset) => api.getRacks({ limit, offset, search, summaryOnly: true }))
+            : api.getRacks({ limit: pageSize, offset: page * pageSize, search, summaryOnly: true }),
           page === 0 ? api.getWarehouseEntityStatuses() : Promise.resolve(warehouseEntityStatuses),
         ]);
         setRacks(previous => append ? [...previous, ...res] : res);
@@ -1537,7 +1537,7 @@ export const InventoryView: React.FC = () => {
                       </td>
                       <td className="px-5 py-3.5"><span className="inline-flex items-center gap-1 font-bold text-slate-900">{m.serialNumber}<CopyToClipboardButton value={m.serialNumber} label="Copy module serial number" /></span></td>
                       <td className="px-5 py-3.5 text-slate-600">{m.assignedBatterySerial || 'Not assigned'}</td>
-                      <td className="px-5 py-3.5 font-bold text-slate-800">{m.cells?.length ?? 0} cells</td>
+                      <td className="px-5 py-3.5 font-bold text-slate-800">{m.cellCount ?? m.cells?.length ?? 0} cells</td>
                       <td className="px-5 py-3.5 text-slate-600 font-sans whitespace-nowrap">{(m.createdAt || (m as any).created_at) ? new Date(m.createdAt || (m as any).created_at).toLocaleDateString() : '-'}</td>
                       <td className="px-5 py-3.5 font-sans">
                         <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold border uppercase tracking-wider ${getStatusBadge(getModuleDisplayStatus(m))}`}>

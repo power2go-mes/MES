@@ -17,6 +17,7 @@ import {
   Printer,
 } from 'lucide-react';
 import type { RackUnit, RackInspectionReport } from '../../types';
+import { api } from '../../services/api';
 import type { FatFourPageReportData } from '../../types/rackFat';
 import { runFatDocumentOcr, type OcrProgress } from '../../lib/fatOcrEngine';
 import { generateFourPageFatPdf, generateBlankFatTemplatePdf } from '../../lib/rackFatReportPdf';
@@ -182,6 +183,28 @@ export const RackInspectionModal: React.FC<RackInspectionModalProps> = ({
     setError('');
     setActiveTab('p1');
   }, [isOpen, rack?.id, rack?.inspectionReport]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const current = rack?.inspectionReport;
+    if (!isOpen || !rack?.id || !current?.pdfFileName || current.pdfDataUrl) return;
+
+    api.getRackInspectionReportPdf(rack.id)
+      .then(pdf => {
+        if (!cancelled && pdf?.pdfDataUrl) {
+          setAttachedPdf({
+            fileName: pdf.pdfFileName || current.pdfFileName || 'Factory-Inspection.pdf',
+            fileSize: pdf.pdfFileSize || current.pdfFileSize || 'PDF',
+            dataUrl: pdf.pdfDataUrl,
+          });
+        }
+      })
+      .catch(loadError => {
+        if (!cancelled) setError(loadError?.message || 'Could not load the attached inspection PDF.');
+      });
+
+    return () => { cancelled = true; };
+  }, [isOpen, rack?.id, rack?.inspectionReport?.pdfFileName, rack?.inspectionReport?.pdfDataUrl]);
 
   if (!isOpen || !rack) return null;
 

@@ -142,7 +142,7 @@ export const ModuleWorkflowView: React.FC = () => {
     
     if (!cell) {
       try {
-        const foundCells = await api.getCells({ lifecycleStatus: 'FLOOR_STOCK', search: barcode, limit: 1 });
+        const foundCells = await api.getCells({ lifecycleStatus: 'FLOOR_STOCK', search: barcode, exactSearch: true, limit: 1 });
         if (foundCells && foundCells.length > 0) {
           cell = foundCells[0];
           setFloorCells(current => {
