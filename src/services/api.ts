@@ -6128,6 +6128,20 @@ export const api = {
     return toAppValue(data);
   },
 
+  async saveRackPackLayout(rackId: string, batteryIds: string[], location: string): Promise<any> {
+    if (!rawSupabase) throw new Error('Supabase is not configured.');
+    if (!rackId || batteryIds.length < 1 || !location.trim()) {
+      throw new Error('A rack, at least one battery pack, and a location are required.');
+    }
+    const { data, error } = await rawSupabase.rpc('save_rack_pack_layout_transaction', {
+      p_rack_id: rackId,
+      p_battery_ids: batteryIds,
+      p_location: location.trim(),
+    });
+    if (error) throw error;
+    return toAppValue(data);
+  },
+
   async getRackShellTemplates(includeInactive: boolean = false): Promise<RackShellTemplate[]> {
     if (!rawSupabase) return DEFAULT_RACK_SHELL_TEMPLATES;
     try {

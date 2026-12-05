@@ -57,6 +57,7 @@ export const RackAssemblyView: React.FC = () => {
   const [voltageQc, setVoltageQc] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [batterySearch, setBatterySearch] = useState('');
+  const [draggedSlotIndex, setDraggedSlotIndex] = useState<number | null>(null);
   const batteryPageRequestRef = useRef(false);
   const batterySearchInitializedRef = useRef(false);
   const assemblyInFlightRef = useRef(false);
@@ -82,6 +83,14 @@ export const RackAssemblyView: React.FC = () => {
   const newPacksSelected = editingRack
     ? selected.filter(id => !existingRackPackIds.includes(id))
     : selected;
+  const desiredPackIds = editingRack && replacementSlotIndex !== null && replacementBatteryId
+    ? selected.map((id, index) => index === replacementSlotIndex ? replacementBatteryId : id)
+    : selected;
+  const hasRackEditChanges = Boolean(editingRack && (
+    desiredPackIds.length !== existingRackPackIds.length
+    || desiredPackIds.some((id, index) => id !== existingRackPackIds[index])
+    || location.trim() !== (editingRack.location || 'RACK_ASSEMBLY')
+  ));
 
   const loadData = async (page = 0) => {
     if (batteryPageRequestRef.current) return;
@@ -244,7 +253,14 @@ export const RackAssemblyView: React.FC = () => {
   };
 
   const toggleBattery = (id: string) => {
-    if (editingRack && existingRackPackIds.includes(id)) return;
+    if (editingRack && existingRackPackIds.includes(id)) {
+      setSelected(current => current.filter(item => item !== id));
+      if (replacementSlotIndex !== null && selected[replacementSlotIndex] === id) {
+        setReplacementSlotIndex(null);
+        setReplacementBatteryId(null);
+      }
+      return;
+    }
     if (editingRack && replacementSlotIndex !== null) {
       if (selected.includes(id)) return;
       setReplacementBatteryId(current => current === id ? null : id);
@@ -258,6 +274,15 @@ export const RackAssemblyView: React.FC = () => {
         return [...current, id];
       }
       return current;
+    });
+  };
+
+  const movePackToSlot = (fromIndex: number, toIndex: number) => {
+    if (replacementSlotIndex !== null || fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= selected.length || toIndex >= selected.length) return;
+    setSelected(current => {
+      const next = [...current];
+      [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
+      return next;
     });
   };
 
@@ -298,45 +323,22 @@ export const RackAssemblyView: React.FC = () => {
   const assemble = async () => {
     if (assemblyInFlightRef.current || selected.length < 1 || selected.length > maxSlots || !physicalQc || !voltageQc || !selectedShell) return;
     if (editingRack && replacementSlotIndex !== null && !replacementBatteryId) return;
-    if (editingRack && replacementSlotIndex === null && newPacksSelected.length === 0) return;
+    if (editingRack && replacementSlotIndex === null && !hasRackEditChanges) return;
     if (!editingRack && (selectedShell.availableQuantity || 0) < 1) return;
-    if (editingRack && replacementSlotIndex !== null && replacementBatteryId) {
-      const oldPackId = selected[replacementSlotIndex];
-      const oldPackSerial = batteries.find(item => item.id === oldPackId)?.serialNumber || 'current pack';
-      const newPackSerial = batteries.find(item => item.id === replacementBatteryId)?.serialNumber || 'selected pack';
-      if (!window.confirm(`Replace ${oldPackSerial} with ${newPackSerial} in slot ${replacementSlotIndex + 1}? The removed pack will return to IN_STOCK.`)) return;
+    if (editingRack) {
+      const removedIds = existingRackPackIds.filter(id => !desiredPackIds.includes(id));
+      const removedNames = removedIds.map(id => batteries.find(item => item.id === id)?.serialNumber || id).join(', ');
+      const confirmText = removedIds.length
+        ? `Save these rack changes? Removed pack(s) ${removedNames} will return to IN_STOCK.`
+        : 'Save the pack layout and rack location changes?';
+      if (!window.confirm(confirmText)) return;
     }
     assemblyInFlightRef.current = true;
     setSaving(true);
     try {
       if (editingRack) {
-        if (replacementSlotIndex !== null && replacementBatteryId) {
-          const result = await api.replacePackInExistingRack(editingRack.id, replacementSlotIndex, replacementBatteryId);
-          const savedIds = Array.isArray(result.batteryIds)
-            ? result.batteryIds
-            : existingRackPackIds.map((id, index) => index === replacementSlotIndex ? replacementBatteryId : id);
-          const pendingAdds = selected.filter(id => !existingRackPackIds.includes(id));
-          const selectedIds = [...savedIds, ...pendingAdds];
-          const updatedCount = Number(result.installedPackCount ?? savedIds.length);
-          const updatedCapacity = Number(result.actualCapacityKwh ?? (updatedCount * packKwh));
-          setSelected(selectedIds);
-          setExistingRackPackIds(savedIds);
-          setEditingRack(current => current ? {
-            ...current,
-            batteryIds: savedIds,
-            installedPackCount: updatedCount,
-            actualCapacityKwh: updatedCapacity,
-          } : current);
-          setReplacementSlotIndex(null);
-          setReplacementBatteryId(null);
-          setPhysicalQc(false);
-          setVoltageQc(false);
-          addNotification('success', 'Pack Replaced', `${result.removedBatterySerial || 'The removed pack'} returned to IN_STOCK. ${editingRack.serialNumber} remains at ${updatedCapacity} kWh.`);
-          triggerRefresh();
-          return;
-        }
-        const result = await api.addPacksToExistingRack(editingRack.id, newPacksSelected);
-        const updatedIds = Array.isArray(result.batteryIds) ? result.batteryIds : selected;
+        const result = await api.saveRackPackLayout(editingRack.id, desiredPackIds, location.trim());
+        const updatedIds = Array.isArray(result.batteryIds) ? result.batteryIds : desiredPackIds;
         const updatedCount = Number(result.installedPackCount ?? updatedIds.length);
         const updatedCapacity = Number(result.actualCapacityKwh ?? (updatedCount * packKwh));
         setSelected(updatedIds);
@@ -344,13 +346,18 @@ export const RackAssemblyView: React.FC = () => {
         setEditingRack(current => current ? {
           ...current,
           batteryIds: updatedIds,
+          location: result.location || location.trim(),
           installedPackCount: updatedCount,
           actualCapacityKwh: updatedCapacity,
           rackTemplateCode: result.rackTemplateCode || current.rackTemplateCode,
         } : current);
+        setLocation(result.location || location.trim());
+        setReplacementSlotIndex(null);
+        setReplacementBatteryId(null);
         setPhysicalQc(false);
         setVoltageQc(false);
-        addNotification('success', 'Rack Updated', `${editingRack.serialNumber} now has ${updatedCount} packs (${updatedCapacity} kWh).`);
+        const removedSerials = Array.isArray(result.removedBatterySerials) ? result.removedBatterySerials.join(', ') : '';
+        addNotification('success', 'Rack Updated', `${editingRack.serialNumber} now has ${updatedCount} packs (${updatedCapacity} kWh) at ${result.location || location.trim()}.${removedSerials ? ` Removed packs returned to IN_STOCK: ${removedSerials}.` : ''}`);
         triggerRefresh();
         return;
       }
@@ -757,9 +764,17 @@ export const RackAssemblyView: React.FC = () => {
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  {editingRack ? (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
-                      {editingRack.serialNumber}<br />{editingRack.location || 'Rack Assembly'}
+                {editingRack ? (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-mono font-bold text-slate-600">{editingRack.serialNumber}</span>
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Rack Location</span>
+                      <input
+                        value={location}
+                        onChange={e => setLocation(e.target.value)}
+                        aria-label="Rack location"
+                        placeholder="Warehouse or location"
+                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold focus:outline-hidden focus:border-emerald-600"
+                      />
                     </div>
                   ) : (
                     <>
@@ -789,7 +804,7 @@ export const RackAssemblyView: React.FC = () => {
                   <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Physical Slots</p>
                   <h3 className="text-base font-bold text-slate-900">Installed Battery Pack Modules</h3>
                   <p className="text-xs text-slate-500">
-                    Minimum 1 pack required. You can leave remaining slots empty.
+                    Minimum 1 pack required. Drag a pack onto another filled slot to change its position.
                   </p>
                 </div>
 
@@ -823,9 +838,18 @@ export const RackAssemblyView: React.FC = () => {
                   return (
                     <div
                       key={slotIdx}
+                      draggable={Boolean(editingRack && assignedBattery && replacementSlotIndex === null)}
+                      onDragStart={() => setDraggedSlotIndex(slotIdx)}
+                      onDragOver={event => { if (draggedSlotIndex !== null) event.preventDefault(); }}
+                      onDrop={event => {
+                        event.preventDefault();
+                        if (draggedSlotIndex !== null) movePackToSlot(draggedSlotIndex, slotIdx);
+                        setDraggedSlotIndex(null);
+                      }}
+                      onDragEnd={() => setDraggedSlotIndex(null)}
                       className={`p-4 rounded-xl border text-left transition-all ${
                         assignedBattery
-                          ? 'bg-white border-emerald-500 shadow-xs'
+                          ? `bg-white border-emerald-500 shadow-xs ${editingRack ? 'cursor-grab active:cursor-grabbing' : ''}`
                           : 'bg-slate-100/60 border-dashed border-slate-300'
                       }`}
                     >
@@ -855,27 +879,29 @@ export const RackAssemblyView: React.FC = () => {
                               Replace with {replacementCandidate.serialNumber}
                             </p>
                           )}
-                          {editingRack && existingRackPackIds.includes(assignedBattery.id) ? (
-                            replacementSlotIndex === slotIdx ? (
-                              <button type="button" onClick={() => { setReplacementSlotIndex(null); setReplacementBatteryId(null); }} className="mt-2 text-[10px] font-bold text-slate-600 underline">Cancel replacement</button>
-                            ) : (
-                              <button type="button" onClick={() => {
-                                if (newPacksSelected.length > 0) {
-                                  addNotification('warning', 'Save Pack Additions First', 'Save or remove the newly selected packs before starting a replacement.');
-                                  return;
-                                }
-                                setReplacementSlotIndex(slotIdx);
-                                setReplacementBatteryId(null);
-                              }} className="mt-2 text-[10px] font-bold text-amber-700 underline">Replace pack</button>
-                            )
+                          {editingRack && existingRackPackIds.includes(assignedBattery.id) && replacementSlotIndex === slotIdx ? (
+                            <button type="button" onClick={() => { setReplacementSlotIndex(null); setReplacementBatteryId(null); }} className="mt-2 text-[10px] font-bold text-slate-600 underline">Cancel replacement</button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => toggleBattery(assignedBattery.id)}
-                              className="mt-2 text-[10px] font-bold text-red-600 hover:text-red-700 underline"
-                            >
-                              Remove
-                            </button>
+                            <div className="mt-2 flex items-center gap-3">
+                              {editingRack && existingRackPackIds.includes(assignedBattery.id) && (
+                                <button type="button" onClick={() => {
+                                  if (hasRackEditChanges) {
+                                    addNotification('warning', 'Save Rack Changes First', 'Save your current pack or location changes before starting a replacement.');
+                                    return;
+                                  }
+                                  setReplacementSlotIndex(slotIdx);
+                                  setReplacementBatteryId(null);
+                                }} className="text-[10px] font-bold text-amber-700 underline">Replace pack</button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => toggleBattery(assignedBattery.id)}
+                                disabled={replacementSlotIndex !== null}
+                                className="text-[10px] font-bold text-red-600 hover:text-red-700 underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
                           )}
                         </div>
                       ) : (
@@ -1347,7 +1373,7 @@ export const RackAssemblyView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void assemble()}
-                  disabled={saving || selected.length < 1 || selected.length > maxSlots || (editingRack ? (replacementSlotIndex !== null ? !replacementBatteryId : newPacksSelected.length < 1) : false) || !physicalQc || !voltageQc}
+                  disabled={saving || selected.length < 1 || selected.length > maxSlots || (editingRack ? (!hasRackEditChanges || !location.trim()) : false) || !physicalQc || !voltageQc}
                   className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm transition-colors shadow-sm disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
                 >
                   {saving ? (
@@ -1357,9 +1383,7 @@ export const RackAssemblyView: React.FC = () => {
                       <Check className="w-4 h-4" />
                       <span>
                         {editingRack
-                          ? replacementSlotIndex !== null
-                            ? `Replace Slot #${replacementSlotIndex + 1} · Return removed pack to IN_STOCK`
-                            : `Add ${newPacksSelected.length} Pack${newPacksSelected.length === 1 ? '' : 's'} · Update to ${currentActualKwh} kWh`
+                          ? `Save Rack Changes · ${desiredPackIds.length} Packs · ${currentActualKwh} kWh`
                           : `Assemble ${isCabinet ? 'Cabinet' : 'Rack'} (${currentActualKwh} kWh · ${selected.length} Packs)`}
                       </span>
                     </>
@@ -1367,8 +1391,8 @@ export const RackAssemblyView: React.FC = () => {
                 </button>
                 {editingRack && replacementSlotIndex !== null && !replacementBatteryId ? (
                   <p className="text-center text-xs text-slate-400 mt-2">Select a replacement pack for Slot #{replacementSlotIndex + 1}.</p>
-                ) : editingRack && replacementSlotIndex === null && newPacksSelected.length === 0 ? (
-                  <p className="text-center text-xs text-slate-400 mt-2">Select a new pack to add, or choose Replace pack on an installed slot.</p>
+                ) : editingRack && !hasRackEditChanges ? (
+                  <p className="text-center text-xs text-slate-400 mt-2">Add, remove, replace, reorder packs, or change location to enable saving.</p>
                 ) : !editingRack && selected.length === 0 && (
                   <p className="text-center text-xs text-slate-400 mt-2">
                     Please select at least 1 battery pack module to assemble.
