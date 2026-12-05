@@ -1,0 +1,17 @@
+{
+  "name": "Power2Go MES",
+  "short_name": "P2G MES",
+  "description": "Power2Go Automated ERP/MES for battery manufacturing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
