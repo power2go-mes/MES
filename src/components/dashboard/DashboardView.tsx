@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import {
@@ -23,27 +23,44 @@ const pipeline = [
 export const DashboardView: React.FC = () => {
   const { setActiveView, setActiveBatteryId, refreshKey } = useApp();
   const [stats, setStats] = useState<any | null>(null);
+  const [fastSummary, setFastSummary] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [range, setRange] = useState<'7D' | '30D'>('7D');
+  const requestVersion = useRef(0);
 
   const loadStats = async () => {
+    const requestId = ++requestVersion.current;
     setLoading(true);
     setLoadError(null);
-    try { setStats(await api.getDashboardStats()); }
-    catch (error: any) { setLoadError(error?.message || 'Unable to load dashboard telemetry.'); }
-    finally { setLoading(false); }
+    try {
+      const result = await api.getDashboardStats(undefined, undefined, (summary, source) => {
+        if (requestId !== requestVersion.current) return;
+        if (source === 'cache') { setStats(summary); setFastSummary(null); setLoading(false); }
+        else setFastSummary(summary);
+      });
+      if (requestId === requestVersion.current) { setStats(result); setFastSummary(null); setLoadError(null); }
+    } catch (error: any) {
+      if (requestId === requestVersion.current) setLoadError(error?.message || 'Unable to load dashboard telemetry.');
+    } finally {
+      if (requestId === requestVersion.current) setLoading(false);
+    }
   };
 
   useEffect(() => {
     let cancelled = false;
+    const requestId = ++requestVersion.current;
     const refresh = async () => {
       try {
-        const result = await api.getDashboardStats();
-        if (!cancelled) { setStats(result); setLoadError(null); }
+        const result = await api.getDashboardStats(undefined, undefined, (summary, source) => {
+          if (cancelled || requestId !== requestVersion.current) return;
+          if (source === 'cache') { setStats(summary); setFastSummary(null); setLoading(false); }
+          else setFastSummary(summary);
+        });
+        if (!cancelled && requestId === requestVersion.current) { setStats(result); setFastSummary(null); setLoadError(null); }
       } catch (error: any) {
-        if (!cancelled) setLoadError(error?.message || 'Unable to load dashboard telemetry.');
-      } finally { if (!cancelled) setLoading(false); }
+        if (!cancelled && requestId === requestVersion.current) setLoadError(error?.message || 'Unable to load dashboard telemetry.');
+      } finally { if (!cancelled && requestId === requestVersion.current) setLoading(false); }
     };
     setLoading(true);
     void refresh();
@@ -51,12 +68,31 @@ export const DashboardView: React.FC = () => {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [refreshKey]);
 
-  if (loadError) return <div className="flex-1 grid place-items-center p-8"><div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+  if (loadError && !stats) return <div className="flex-1 grid place-items-center p-8"><div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
     <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-slate-700" /><h2 className="text-base font-black text-slate-900">Dashboard unavailable</h2>
     <p className="mt-2 text-xs text-slate-500">{loadError}</p><button type="button" onClick={() => void loadStats()} className="mt-5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white">Retry</button>
   </div></div>;
 
-  if (loading || !stats) return <div className="flex-1 grid place-items-center p-8"><div className="text-center"><p className="mt-3 text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Loading line telemetry</p></div></div>;
+  if (!stats && fastSummary) {
+    const summaryCellBuckets = Array.isArray(fastSummary.cellBuckets) ? fastSummary.cellBuckets : [];
+    const summaryCellValue = summaryCellBuckets.find((row: any) => String(row.label || '').toLowerCase() === 'floor stock')?.value;
+    const summaryRackValue = Array.isArray(fastSummary.rackStatusBuckets)
+      ? fastSummary.rackStatusBuckets.reduce((total: number, row: any) => total + Number(row.value || 0), 0)
+      : undefined;
+    const summaryCards = [
+      ['Cells tracked', fastSummary.inventory?.totalCells],
+      ['Floor stock', summaryCellValue],
+      ['Battery packs', fastSummary.batteryPackTotal],
+      ['Racks / cabinets', summaryRackValue],
+      ['Capacity produced', fastSummary.production?.capacityProducedKwh],
+    ];
+    return <div className="flex-1 p-6 md:p-8"><div className="mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="flex items-center gap-3"><RefreshCw className="h-4 w-4 animate-spin text-emerald-600" /><div><h2 className="text-sm font-black text-slate-900">Dashboard summary</h2><p className="mt-1 text-xs text-slate-500">Loading detailed production and warehouse breakdowns…</p></div></div>
+      <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3">{summaryCards.map(([label, value]) => <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-lg font-black text-slate-900">{value == null ? '—' : Number(value).toLocaleString()}{label === 'Capacity produced' && value != null ? ' kWh' : ''}</p></div>)}</div>
+    </div></div>;
+  }
+
+  if (!stats) return <div className="flex-1 grid place-items-center p-8"><div className="text-center"><p className="mt-3 text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Loading line telemetry</p></div></div>;
 
   const inventory = stats.inventory || {};
   const quality = stats.quality || {};
@@ -152,6 +188,7 @@ export const DashboardView: React.FC = () => {
   return (
     <div className="dashboard-view flex-1 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1500px] space-y-5">
+        {loadError && <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><span>Dashboard refresh failed. Existing values are still shown. {loadError}</span><button type="button" onClick={() => void loadStats()} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry</button></div>}
         {/* Studio Control Room Header */}
         <section className="dashboard-hero relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-5 shadow-sm sm:px-7 sm:py-6">
           <div className="dashboard-grid absolute inset-0 opacity-10" />
@@ -182,8 +219,8 @@ export const DashboardView: React.FC = () => {
                 onClick={() => void loadStats()}
                 className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:border-emerald-500 hover:bg-slate-50 transition-colors shadow-2xs"
               >
-                <RefreshCw className="h-4 w-4 text-emerald-600" />
-                Refresh
+                <RefreshCw className={`h-4 w-4 text-emerald-600 ${loading ? 'animate-spin' : ''}`} />
+                {loading ? 'Refreshing' : 'Refresh'}
               </button>
               <button
                 type="button"

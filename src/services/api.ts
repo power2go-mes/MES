@@ -984,17 +984,17 @@ export const api = {
   },
 
   // Dashboard stats
-  async getDashboardStats(startDate?: string, endDate?: string, onSummary?: (stats: any) => void, forceRefresh = false): Promise<any> {
+  async getDashboardStats(startDate?: string, endDate?: string, onSummary?: (stats: any, source?: 'cache' | 'summary') => void, forceRefresh = false): Promise<any> {
     const cacheKey = `${startDate || ''}:${endDate || ''}`;
     const now = Date.now();
     if (!forceRefresh && dashboardStatsCache?.key === cacheKey && dashboardStatsCache.expiresAt > now) {
-      onSummary?.(dashboardStatsCache.value);
+      onSummary?.(dashboardStatsCache.value, 'cache');
       return dashboardStatsCache.value;
     }
     if (!forceRefresh && !startDate && !endDate && typeof window !== 'undefined') {
       try {
         const persisted = readDashboardStatsCache(window.localStorage);
-        if (persisted) onSummary?.(persisted);
+        if (persisted) onSummary?.(persisted, 'cache');
       } catch {
         // Ignore unavailable or invalid browser storage.
       }
@@ -1022,7 +1022,7 @@ export const api = {
     }
   },
 
-  async loadDashboardStats(startDate?: string, endDate?: string, onSummary?: (stats: any) => void): Promise<any> {
+  async loadDashboardStats(startDate?: string, endDate?: string, onSummary?: (stats: any, source?: 'cache' | 'summary') => void): Promise<any> {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const dashboardCacheKey = `${startDate || ''}:${endDate || ''}`;
     const previousDashboardStats = dashboardStatsCache?.key === dashboardCacheKey ? dashboardStatsCache.value : null;
@@ -1049,11 +1049,10 @@ export const api = {
         p_start_date: startDate || null,
         p_end_date: endDate || null,
       });
-      const issuedCellsPromise = fetchAllQueryRows(() => rawSupabase
+      const issuedCellsPromise = rawSupabase
         .from('cells')
-        .select('id, internal_serial, supplier_barcode')
-        .not('issued_to_person', 'is', null))
-        .then(data => ({ data }));
+        .select('id', { count: 'exact', head: true })
+        .not('issued_to_person', 'is', null);
       const detailRequests = [
         { name: 'modules', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))'))) },
         { name: 'batteries', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)'))) },
@@ -1071,7 +1070,7 @@ export const api = {
       const detailDataPromise = Promise.allSettled(detailRequests.map(request => request.load()));
       const [summaryResult, issuedCellsResult] = await Promise.all([
         dashboardSummaryPromise,
-        issuedCellsPromise.then(res => res, () => ({ data: [] })),
+        issuedCellsPromise.then(res => res, () => ({ count: 0 })),
       ]);
       const data = summaryResult.data;
       const error = summaryResult.error;
@@ -1083,10 +1082,8 @@ export const api = {
       if (!data) {
         throw new Error('Dashboard summary returned no data. Verify the signed-in user has an active MES read permission.');
       }
-      const fastIssuedSerials = ((issuedCellsResult?.data || []) as any[])
-        .map((c: any) => c.internal_serial || c.supplier_barcode || c.id)
-        .filter(Boolean);
-      const fastIssuedCount = fastIssuedSerials.length;
+      const fastIssuedSerials: string[] = [];
+      const fastIssuedCount = Number(issuedCellsResult?.count || 0);
       const initialCellBuckets = Array.isArray(data.cellBuckets) ? [...data.cellBuckets] : [];
       if (fastIssuedCount > 0 && !initialCellBuckets.some((b: any) => String(b.label || '').toUpperCase() === 'ISSUED')) {
         const floorStockIdx = initialCellBuckets.findIndex((b: any) => String(b.label || '').toUpperCase() === 'FLOOR STOCK');
@@ -1119,7 +1116,7 @@ export const api = {
           totalBms: Number(data.inventory?.totalBms || 0),
           totalBmu: Number(data.inventory?.totalBmu || 0),
         },
-      });
+      }, 'summary');
 
       const detailResults = await detailDataPromise;
       const detailFailures = detailResults.flatMap((result, index) => {
@@ -3190,7 +3187,7 @@ export const api = {
     return toAppValue(data);
   },
 
-  async getBatteries(params?: { ids?: string[]; limit?: number; offset?: number; search?: string; status?: string }): Promise<BatteryUnit[]> {
+  async getBatteries(params?: { ids?: string[]; limit?: number; offset?: number; search?: string; status?: string; includeCells?: boolean }): Promise<BatteryUnit[]> {
     const batteries: any[] = [];
     const pageSize = 1000;
     const requestedLimit = params?.limit && params.limit > 0 ? params.limit : undefined;
@@ -3217,16 +3214,17 @@ export const api = {
     if (requestedLimit !== undefined) {
       const bmsIds = batteries.map(battery => battery.bms_id || battery.bmsId).filter(Boolean);
       const bmuIds = batteries.map(battery => battery.bmu_id || battery.bmuId).filter(Boolean);
+      const controllerColumns = params?.includeCells === false ? 'id,serial_number' : '*';
       const [{ data: bmsRows, error: bmsError }, { data: bmuRows, error: bmuError }, { data: moduleRows, error: moduleError }] = await Promise.all([
-        bmsIds.length ? supabase.from('bms_units').select('*').in('id', bmsIds) : Promise.resolve({ data: [], error: null }),
-        bmuIds.length ? supabase.from('bmu_units').select('*').in('id', bmuIds) : Promise.resolve({ data: [], error: null }),
+        bmsIds.length ? supabase.from('bms_units').select(controllerColumns).in('id', bmsIds) : Promise.resolve({ data: [], error: null }),
+        bmuIds.length ? supabase.from('bmu_units').select(controllerColumns).in('id', bmuIds) : Promise.resolve({ data: [], error: null }),
         supabase.from('modules').select('id,battery_id,module_index').in('battery_id', batteryIds).order('module_index', { ascending: true }),
       ]);
       if (bmsError) throw bmsError;
       if (bmuError) throw bmuError;
       if (moduleError) throw moduleError;
       const moduleIds = (moduleRows || []).map((module: any) => module.id).filter(Boolean);
-      const assignments = moduleIds.length ? await loadModuleCellAssignments(moduleIds) : [];
+      const assignments = moduleIds.length && params?.includeCells !== false ? await loadModuleCellAssignments(moduleIds) : [];
       const bmsById = new Map((bmsRows || []).map((controller: any) => [controller.id, controller]));
       const bmuById = new Map((bmuRows || []).map((controller: any) => [controller.id, controller]));
       const cellsByModule = new Map<string, any[]>();

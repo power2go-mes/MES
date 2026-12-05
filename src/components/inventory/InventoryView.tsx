@@ -89,7 +89,11 @@ export const InventoryView: React.FC = () => {
   const [cells, setCells] = useState<CellItem[]>([]);
   const [warehouseCellStatuses, setWarehouseCellStatuses] = useState<Record<string, string>>({});
   const [warehouseEntityStatuses, setWarehouseEntityStatuses] = useState<Record<string, string>>({});
-  const [allCellsCount, setAllCellsCount] = useState(0);
+  const [allCellsCount, setAllCellsCount] = useState<number | null>(null);
+  const [cellCountsError, setCellCountsError] = useState(false);
+  const [cellCountsLoading, setCellCountsLoading] = useState(false);
+  const cellCountsRequestIdRef = useRef(0);
+  const cellCountsRefreshKeyRef = useRef(refreshKey);
   const [dashboardStats, setDashboardStats] = useState<any>(null);
   const [inventoryPage, setInventoryPage] = useState(0);
   const [hasMoreInventory, setHasMoreInventory] = useState(false);
@@ -214,7 +218,8 @@ export const InventoryView: React.FC = () => {
 
   useEffect(() => {
     let isCurrent = true;
-    void api.getDashboardStats(undefined, undefined, undefined, true)
+    // Reuse the shared short-lived dashboard cache; refreshKey already changes after MES mutations.
+    void api.getDashboardStats()
       .then(stats => { if (isCurrent) setDashboardStats(stats); })
       .catch(err => console.error('Failed to load dashboard stats', err));
     return () => { isCurrent = false; };
@@ -223,6 +228,25 @@ export const InventoryView: React.FC = () => {
   useEffect(() => {
     cellStatusRowsCacheRef.current.clear();
   }, [refreshKey]);
+
+  const loadCellCounts = async (forceRefresh = false) => {
+    const requestId = ++cellCountsRequestIdRef.current;
+    setCellCountsLoading(true);
+    setCellCountsError(false);
+    try {
+      const counts = await api.getCellCounts(forceRefresh);
+      if (requestId === cellCountsRequestIdRef.current) setAllCellsCount(counts.total);
+    } catch (error: any) {
+      if (requestId === cellCountsRequestIdRef.current) setCellCountsError(true);
+      console.error('Failed to load cell counts', {
+        code: error?.code,
+        status: error?.status,
+        message: error?.message || 'Cell count request failed',
+      });
+    } finally {
+      if (requestId === cellCountsRequestIdRef.current) setCellCountsLoading(false);
+    }
+  };
 
   const loadInventory = async (page = 0) => {
     const append = page > 0;
@@ -259,9 +283,13 @@ export const InventoryView: React.FC = () => {
           includeBatterySerial: true,
           limit: statusFilter && !hasCachedStatusIds ? 500 : pageSize,
           offset: statusFilter && !hasCachedStatusIds ? page * pageSize : hasCachedStatusIds ? 0 : page * pageSize,
-          fields: 'id,internal_serial,supplier_barcode,qr_code,supplier_id,batch_number,pallet_number,box_number,supplier_ocv_v,supplier_ir_mohm,production_ocv_v,production_ir_mohm,grade,status,lifecycle_status,reserved_for_order_id,reserved_for_battery_id,tested_at,created_at,updated_at,supplier:suppliers(name),issued_to_person,issued_to_department,issued_by,issued_at',
+          fields: 'id,internal_serial,supplier_barcode,qr_code,supplier_ocv_v,supplier_ir_mohm,production_ocv_v,production_ir_mohm,grade,status,lifecycle_status,reserved_for_order_id,reserved_for_battery_id,tested_at,created_at,updated_at,supplier:suppliers(name),issued_to_person,issued_to_department,issued_by,issued_at',
         });
-        const countsPromise = api.getCellCounts(true);
+        if (page === 0) {
+          const forceCountRefresh = cellCountsRefreshKeyRef.current !== refreshKey;
+          cellCountsRefreshKeyRef.current = refreshKey;
+          void loadCellCounts(forceCountRefresh);
+        }
         const warehouseStatusesPromise = statusFilter && page === 0 ? api.getWarehouseCellStatuses() : Promise.resolve(warehouseCellStatuses);
         const [res, warehouseStatuses] = await Promise.all([cellsPromise, warehouseStatusesPromise]);
         if (statusFilter && !search) {
@@ -282,9 +310,6 @@ export const InventoryView: React.FC = () => {
           : !statusFilter && res.length === pageSize;
         setHasMoreInventory(moreAvailable);
         setInventoryPage(page);
-        void countsPromise.then(counts => {
-          setAllCellsCount(counts.total);
-        }).catch(error => console.error('Failed to load cell counts', error));
         if (statusFilter) setWarehouseCellStatuses(warehouseStatuses);
       } else if (activeTab === 'BMS') {
         const res = hasCachedStatusIds
@@ -320,9 +345,9 @@ export const InventoryView: React.FC = () => {
         const [res, rackRows, warehouseStatuses] = await Promise.all([
           statusFilter
             ? hasCachedStatusIds
-              ? statusPageIds.length > 0 ? api.getBatteries({ ids: statusPageIds, limit: pageSize }) : Promise.resolve([])
-              : fetchAllInventoryPages((limit, offset) => api.getBatteries({ limit, offset, search }))
-            : api.getBatteries({ limit: pageSize, offset: page * pageSize, search }),
+              ? statusPageIds.length > 0 ? api.getBatteries({ ids: statusPageIds, limit: pageSize, includeCells: false }) : Promise.resolve([])
+              : fetchAllInventoryPages((limit, offset) => api.getBatteries({ limit, offset, search, includeCells: false }))
+            : api.getBatteries({ limit: pageSize, offset: page * pageSize, search, includeCells: false }),
           api.getRacks({ summaryOnly: true }),
           page === 0 ? api.getWarehouseEntityStatuses() : Promise.resolve(warehouseEntityStatuses),
         ]);
@@ -1060,8 +1085,19 @@ export const InventoryView: React.FC = () => {
                 className={`px-4 py-1.5 rounded-lg transition-all ${!statusFilter ? 'bg-white text-slate-900 shadow-sm font-bold' : 'text-slate-500 hover:text-slate-800'
                   }`}
               >
-                All Cells ({allCellsCount})
+                All Cells ({allCellsCount ?? (cellCountsError ? 'Unavailable' : '…')})
               </button>
+              {cellCountsError && (
+                <button
+                  type="button"
+                  onClick={() => void loadCellCounts()}
+                  disabled={cellCountsLoading}
+                  className="px-3 py-1.5 text-amber-700 hover:text-amber-900 disabled:opacity-60"
+                  title="Cell totals could not be loaded. Retry."
+                >
+                  {cellCountsLoading ? 'Refreshing…' : 'Count unavailable · Retry'}
+                </button>
+              )}
               {cellStatuses.map((status) => {
                 const labelMapping: Record<string, string> = {
                   'IN_STOCK': 'In Stock',
@@ -1119,7 +1155,6 @@ export const InventoryView: React.FC = () => {
                     <th className="px-5 py-3">Internal Serial</th>
                     <th className="hidden px-5 py-3 md:table-cell">Supplier Barcode</th>
                     <th className="hidden px-5 py-3 md:table-cell">Manufacturer</th>
-                    <th className="hidden px-5 py-3 md:table-cell">Pallet Number</th>
                     <th className="hidden px-5 py-3 md:table-cell">Battery Pack Serial</th>
                     <th className="px-5 py-3">Status</th>
                     <th className="px-5 py-3 text-right font-sans">QR / Trace</th>
@@ -1139,9 +1174,6 @@ export const InventoryView: React.FC = () => {
                       <td className="px-5 py-3.5"><span className="inline-flex items-center gap-1 font-bold text-slate-900">{cell.internalSerial}<CopyToClipboardButton value={cell.internalSerial} label="Copy cell serial number" /></span></td>
                       <td className="hidden px-5 py-3.5 text-slate-500 text-[11px] md:table-cell">{cell.supplierBarcode}</td>
                       <td className="hidden px-5 py-3.5 text-slate-700 font-sans md:table-cell">{cell.supplierName}</td>
-                      <td className="hidden px-5 py-3.5 text-slate-400 text-[10px] md:table-cell">
-                        {cell.palletNumber || 'N/A'}
-                      </td>
                       <td className="hidden px-5 py-3.5 text-emerald-700 text-[11px] md:table-cell">
                         {cell.assignedBatterySerial ? (
                           <span className="inline-flex items-center gap-1 font-bold">
