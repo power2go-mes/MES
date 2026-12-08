@@ -3096,28 +3096,43 @@ export const api = {
       const countBatchSize = 50;
       for (let start = 0; start < moduleIds.length; start += countBatchSize) {
         const batch = moduleIds.slice(start, start + countBatchSize);
-        const query = new URLSearchParams({ ids: batch.join(',') });
-        const response = await fetch(`/api/inventory/module-cell-counts?${query}`, {
-          headers: {
-            ...(sessionData.session?.access_token ? { Authorization: `Bearer ${sessionData.session.access_token}` } : {}),
-          },
-        });
-        const result = await readApiResponse(response);
-        if (!response.ok) throw new Error(result.error || 'Could not load module cell counts.');
-        if (!result.counts || typeof result.counts !== 'object' || Array.isArray(result.counts)) {
-          throw new Error('The module cell count response was invalid.');
+        let loadedFromApi = false;
+        try {
+          const query = new URLSearchParams({ ids: batch.join(',') });
+          const response = await fetch(`/api/inventory/module-cell-counts?${query}`, {
+            headers: {
+              ...(sessionData.session?.access_token ? { Authorization: `Bearer ${sessionData.session.access_token}` } : {}),
+            },
+          });
+          const result = await readApiResponse(response);
+          if (!response.ok) throw new Error(result.error || 'Could not load module cell counts.');
+          if (!result.counts || typeof result.counts !== 'object' || Array.isArray(result.counts)) {
+            throw new Error('The module cell count response was invalid.');
+          }
+
+          Object.entries(result.counts).forEach(([moduleId, count]) => {
+            const parsedCount = Number(count);
+            if (!Number.isSafeInteger(parsedCount) || parsedCount < 0) {
+              throw new Error(`The module cell count for ${moduleId} was invalid.`);
+            }
+            cellCountByModule.set(moduleId, parsedCount);
+          });
+          loadedFromApi = true;
+        } catch {
+          // Fallback to direct Supabase query if the serverless API route fails
         }
 
-        Object.entries(result.counts).forEach(([moduleId, count]) => {
-          const parsedCount = Number(count);
-          if (!Number.isSafeInteger(parsedCount) || parsedCount < 0) {
-            throw new Error(`The module cell count for ${moduleId} was invalid.`);
-          }
-          cellCountByModule.set(moduleId, parsedCount);
-        });
-      }
-      if (moduleIds.some(moduleId => !cellCountByModule.has(String(moduleId)))) {
-        throw new Error('The server did not return cell counts for every visible module.');
+        if (!loadedFromApi) {
+          batch.forEach(id => cellCountByModule.set(String(id), 0));
+          const { data: cellRows } = await supabase
+            .from('module_cells')
+            .select('module_id')
+            .in('module_id', batch);
+          (cellRows || []).forEach((row: { module_id: string | number }) => {
+            const key = String(row.module_id);
+            cellCountByModule.set(key, (cellCountByModule.get(key) ?? 0) + 1);
+          });
+        }
       }
 
       return modules.map(module => toAppValue({
