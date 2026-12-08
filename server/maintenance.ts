@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { DEV_OTP_LOG_PATH } from './email.ts';
+import { DEV_OTP_LOG_PATH } from './email.js';
 
 export const APP_LOG_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 

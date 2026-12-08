@@ -1,6 +1,6 @@
 import express from 'express';
-import { apiRouter } from './routes.ts';
-import { db } from './db.ts';
+import { apiRouter } from './routes.js';
+import { db } from './db.js';
 
 export function createApiApp() {
   const app = express();

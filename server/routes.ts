@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { db } from './db.ts';
-import { MachineGateway } from './machineAdapters.ts';
+import { db } from './db.js';
+import { MachineGateway } from './machineAdapters.js';
 import {
   hashPassword, verifyPassword, generateOtp, hashOtp, constantTimeEquals,
   parseCookies, setCookie, clearCookie,
@@ -12,10 +12,10 @@ import {
   verifyOtp, isResendCooldownActive,
   pendingLogins,
   SESSION_COOKIE, SESSION_COOKIE_MAX_AGE_SEC,
-} from './auth.ts';
-import { sendOtpEmail } from './email.ts';
+} from './auth.js';
+import { sendOtpEmail } from './email.js';
 import { ProductTemplate, CellItem, ModuleItem, BatteryUnit, ProductionOrder, Role, User } from '../src/types';
-import { getBearerToken, getServiceClient, getUserFromBearer, getUserScopedClient, rememberUserJwt } from './supabase.ts';
+import { getBearerToken, getServiceClient, getUserFromBearer, getUserScopedClient, rememberUserJwt } from './supabase.js';
 
 function publicUser(user: User) {
   return {

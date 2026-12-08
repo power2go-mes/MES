@@ -16,8 +16,8 @@ import {
   User,
   Role,
 } from '../src/types';
-import { hashPassword, DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USERNAME } from './auth.ts';
-import { getServiceClient, isSupabaseConfigured } from './supabase.ts';
+import { hashPassword, DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USERNAME } from './auth.js';
+import { getServiceClient, isSupabaseConfigured } from './supabase.js';
 
 function isVercelRuntime() {
   return Boolean(process.env.VERCEL);
