@@ -375,6 +375,7 @@ export const InventoryView: React.FC = () => {
       return moreAvailable;
     } catch (err) {
       console.error('Failed to load inventory', err);
+      addNotification('error', 'Inventory Load Failed', err instanceof Error ? err.message : 'Could not load inventory data.');
       return false;
     } finally {
       setLoading(false);

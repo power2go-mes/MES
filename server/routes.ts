@@ -1371,6 +1371,52 @@ apiRouter.get('/inventory/modules', (req, res) => {
   res.json(Array.from(db.modules.values()));
 });
 
+apiRouter.get('/inventory/module-cell-counts', asyncHandler(async (req: any, res: any) => {
+  const service = getServiceClient();
+  if (!service) return res.status(503).json({ error: 'Module cell counts are unavailable because the Supabase service client is not configured.' });
+
+  const accessToken = getBearerToken(req.headers.authorization);
+  const userClient = accessToken ? getUserScopedClient(accessToken) : null;
+  if (!userClient) return res.status(401).json({ error: 'A valid authenticated Supabase session is required.' });
+
+  const moduleIds = Array.from(new Set(String(req.query.ids || '').split(',').map((id: string) => id.trim()).filter(Boolean)));
+  if (moduleIds.length === 0 || moduleIds.length > 50 || moduleIds.some((id: string) => id.length > 128)) {
+    return res.status(400).json({ error: 'Provide between 1 and 50 valid module IDs.' });
+  }
+
+  const { data: visibleModules, error: visibleModulesError } = await userClient
+    .from('modules')
+    .select('id')
+    .in('id', moduleIds);
+  if (visibleModulesError) throw visibleModulesError;
+
+  const visibleModuleIds = (visibleModules || []).map((module: any) => String(module.id));
+  const counts: Record<string, number> = Object.fromEntries(visibleModuleIds.map((id: string) => [id, 0]));
+  if (visibleModuleIds.length === 0) return res.json({ counts });
+
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data: assignments, error } = await service
+      .from('module_cells')
+      .select('module_id')
+      .in('module_id', visibleModuleIds)
+      .order('module_id', { ascending: true })
+      .order('cell_slot_index', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+
+    const page = assignments || [];
+    page.forEach((assignment: any) => {
+      const moduleId = String(assignment.module_id || '');
+      if (Object.prototype.hasOwnProperty.call(counts, moduleId)) counts[moduleId] += 1;
+    });
+    if (page.length < pageSize) break;
+  }
+
+  res.set('Cache-Control', 'private, no-store');
+  return res.json({ counts });
+}));
+
 apiRouter.get('/inventory/batteries', (req, res) => {
   res.json(Array.from(db.batteries.values()));
 });

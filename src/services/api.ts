@@ -3092,29 +3092,37 @@ export const api = {
     const moduleIds = modules.map(module => module.id).filter(Boolean);
     if (params?.includeCells === false) {
       const cellCountByModule = new Map<string, number>();
-      if (moduleIds.length > 0) {
-        const pageSize = 1000;
-        for (let offset = 0; ; offset += pageSize) {
-          const { data: moduleCellRows, error: moduleCellError } = await supabase
-            .from('module_cells')
-            .select('module_id')
-            .in('module_id', moduleIds)
-            .order('module_id', { ascending: true })
-            .order('cell_slot_index', { ascending: true })
-            .range(offset, offset + pageSize - 1);
-          if (moduleCellError) throw moduleCellError;
-          const page = moduleCellRows || [];
-          page.forEach((row: any) => {
-            const moduleId = String(row.module_id || '');
-            if (moduleId) cellCountByModule.set(moduleId, (cellCountByModule.get(moduleId) || 0) + 1);
-          });
-          if (page.length < pageSize) break;
+      const { data: sessionData } = await rawSupabase?.auth.getSession() || { data: { session: null } };
+      const countBatchSize = 50;
+      for (let start = 0; start < moduleIds.length; start += countBatchSize) {
+        const batch = moduleIds.slice(start, start + countBatchSize);
+        const query = new URLSearchParams({ ids: batch.join(',') });
+        const response = await fetch(`/api/inventory/module-cell-counts?${query}`, {
+          headers: {
+            ...(sessionData.session?.access_token ? { Authorization: `Bearer ${sessionData.session.access_token}` } : {}),
+          },
+        });
+        const result = await readApiResponse(response);
+        if (!response.ok) throw new Error(result.error || 'Could not load module cell counts.');
+        if (!result.counts || typeof result.counts !== 'object' || Array.isArray(result.counts)) {
+          throw new Error('The module cell count response was invalid.');
         }
+
+        Object.entries(result.counts).forEach(([moduleId, count]) => {
+          const parsedCount = Number(count);
+          if (!Number.isSafeInteger(parsedCount) || parsedCount < 0) {
+            throw new Error(`The module cell count for ${moduleId} was invalid.`);
+          }
+          cellCountByModule.set(moduleId, parsedCount);
+        });
+      }
+      if (moduleIds.some(moduleId => !cellCountByModule.has(String(moduleId)))) {
+        throw new Error('The server did not return cell counts for every visible module.');
       }
 
       return modules.map(module => toAppValue({
         ...module,
-        cellCount: cellCountByModule.get(String(module.id)) || 0,
+        cellCount: cellCountByModule.get(String(module.id)) ?? 0,
         cells: [],
         assignedBatterySerial: batterySerialById.get(moduleBatteryId(module)) || undefined,
       })) as ModuleItem[];
