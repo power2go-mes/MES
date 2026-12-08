@@ -3064,7 +3064,7 @@ export const api = {
   },
 
   async getModules(params?: { ids?: string[]; limit?: number; offset?: number; includeCells?: boolean; search?: string; status?: string }): Promise<ModuleItem[]> {
-    let query = supabase.from('modules').select(params?.includeCells === false ? 'id,serial_number,battery_id,module_type,lifecycle_status,status,issued_to_person,issued_to_department,issued_by,issued_at,module_cells(count)' : '*').order('created_at', { ascending: false });
+    let query = supabase.from('modules').select(params?.includeCells === false ? 'id,serial_number,battery_id,module_type,lifecycle_status,status,issued_to_person,issued_to_department,issued_by,issued_at,created_at,updated_at' : '*').order('created_at', { ascending: false });
     if (params?.ids) query = query.in('id', params.ids);
     if (params?.search) {
       const value = params.search.trim().replace(/[%(),]/g, ' ');
@@ -3090,14 +3090,36 @@ export const api = {
       String(battery?.serial_number ?? battery?.serialNumber ?? '').trim(),
     ]));
     const moduleIds = modules.map(module => module.id).filter(Boolean);
-    if (moduleIds.length === 0 || params?.includeCells === false) {
+    if (params?.includeCells === false) {
+      const cellCountByModule = new Map<string, number>();
+      if (moduleIds.length > 0) {
+        const pageSize = 1000;
+        for (let offset = 0; ; offset += pageSize) {
+          const { data: moduleCellRows, error: moduleCellError } = await supabase
+            .from('module_cells')
+            .select('module_id')
+            .in('module_id', moduleIds)
+            .order('module_id', { ascending: true })
+            .order('cell_slot_index', { ascending: true })
+            .range(offset, offset + pageSize - 1);
+          if (moduleCellError) throw moduleCellError;
+          const page = moduleCellRows || [];
+          page.forEach((row: any) => {
+            const moduleId = String(row.module_id || '');
+            if (moduleId) cellCountByModule.set(moduleId, (cellCountByModule.get(moduleId) || 0) + 1);
+          });
+          if (page.length < pageSize) break;
+        }
+      }
+
       return modules.map(module => toAppValue({
         ...module,
-        cellCount: Number(module.module_cells?.[0]?.count ?? 0),
+        cellCount: cellCountByModule.get(String(module.id)) || 0,
         cells: [],
         assignedBatterySerial: batterySerialById.get(moduleBatteryId(module)) || undefined,
       })) as ModuleItem[];
     }
+    if (moduleIds.length === 0) return [];
 
     // Explicitly select with snake_case and map to camelCase
     const assignments = await loadModuleCellAssignments(moduleIds);
