@@ -16,6 +16,7 @@ import {
 import logoImg from '../../assets/power2go-logo.png';
 import type { RackUnit, RackInspectionReport } from '../../types';
 import { normalizeRackSerial } from '../../lib/rackNaming';
+import { api } from '../../services/api';
 
 interface RackFatReportModalProps {
   isOpen: boolean;
@@ -28,7 +29,7 @@ export const RackFatReportModal: React.FC<RackFatReportModalProps> = ({
   onClose,
   rack,
 }) => {
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrResult, setQrResult] = useState<{ rackId: string; dataUrl: string; failed?: boolean } | null>(null);
   const [logoDataUrl, setLogoDataUrl] = useState<string>('');
   const [downloading, setDownloading] = useState(false);
 
@@ -101,43 +102,50 @@ export const RackFatReportModal: React.FC<RackFatReportModalProps> = ({
   }, [report, rack]);
 
   const approvedBy = 'QA Department';
-  const hasDownloadableReport = Boolean(rack?.id && report?.pdfFileName && report?.pdfDataUrl);
-  const reportDownloadUrl = rack?.id
-    ? `https://mes-p2g.vercel.app/api/public/rack-reports/${encodeURIComponent(rack.id)}/pdf`
-    : '';
+  const rackId = rack?.id;
+  const currentQr = qrResult?.rackId === rackId ? qrResult : null;
+  const qrDataUrl = currentQr?.dataUrl || '';
+  const hasDownloadableReport = Boolean(qrDataUrl);
+  const downloadNotice = hasDownloadableReport
+    ? 'Scan to download the attached factory inspection PDF.'
+    : currentQr?.failed
+      ? 'Could not prepare the report QR code. Close and reopen the card to retry.'
+      : currentQr
+        ? 'No inspection PDF is attached.'
+        : 'Checking for the inspection PDF…';
 
   // Generate QR code for bottom card verification
   useEffect(() => {
     let cancelled = false;
-    if (!isOpen || !rack || !hasDownloadableReport || !reportDownloadUrl) {
-      setQrDataUrl('');
-      return;
-    }
+    setQrResult(null);
+    if (!isOpen || !rackId) return;
 
-    QRCode.toDataURL(reportDownloadUrl, {
-      width: 256,
-      margin: 1,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#0b1f19',
-        light: '#ffffff',
-      },
-    })
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
-      })
-      .catch((err) => {
+    const prepareQr = async () => {
+      try {
+        const attachment = await api.getRackInspectionReportPdf(rackId);
+        if (cancelled) return;
+        const dataUrl = attachment?.pdfDataUrl
+          ? await QRCode.toDataURL(
+            `https://mes-p2g.vercel.app/api/public/rack-reports/${encodeURIComponent(rackId)}/pdf`,
+            { width: 256, margin: 4, errorCorrectionLevel: 'M', color: { dark: '#0b1f19', light: '#ffffff' } },
+          )
+          : '';
+        if (!cancelled) setQrResult({ rackId, dataUrl });
+      } catch (err) {
         console.error('Failed to generate FAT QR Code', err);
-      });
+        if (!cancelled) setQrResult({ rackId, dataUrl: '', failed: true });
+      }
+    };
+    void prepareQr();
 
     return () => {
       cancelled = true;
     };
-  }, [isOpen, rack, hasDownloadableReport, reportDownloadUrl]);
+  }, [isOpen, rackId]);
 
   // Generate exact 70 x 100 mm vector PDF using jsPDF
   const exportPdf = () => {
-    if (!rack) return;
+    if (!rack || !currentQr || currentQr.failed) return;
     setDownloading(true);
 
     try {
@@ -291,14 +299,11 @@ export const RackFatReportModal: React.FC<RackFatReportModalProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(6.5);
       doc.setTextColor(15, 23, 42);
-      doc.text('Scan for the full report', 25, 80);
+      doc.text(hasDownloadableReport ? 'Scan for the full report' : 'Inspection report', 25, 80);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(4.3);
       doc.setTextColor(100, 116, 139);
-      const downloadNotice = hasDownloadableReport
-        ? 'Scan to download the attached factory inspection PDF.'
-        : 'No inspection PDF was attached during assembly.';
       const noticeLines = doc.splitTextToSize(downloadNotice, 37);
       doc.text(noticeLines, 25, 84);
 
@@ -479,20 +484,20 @@ export const RackFatReportModal: React.FC<RackFatReportModalProps> = ({
             {/* Mint verification panel and QR section */}
             <div className="border-t border-[#b7c9be] pt-3 pb-1 flex items-center gap-3 rounded-lg bg-[#f2f9f2] px-2">
               <div className="w-[62px] h-[62px] bg-white border border-emerald-100 rounded p-1 shrink-0 flex items-center justify-center">
-        {qrDataUrl ? (
+                {qrDataUrl ? (
                   <img src={qrDataUrl} alt="FAT QR Code" className="w-full h-full object-contain" />
                 ) : (
-                  <div className="text-[7px] font-mono text-slate-400 text-center">No report PDF</div>
+                  <div className="text-[7px] font-mono text-slate-400 text-center">
+                    {currentQr?.failed ? 'QR unavailable' : currentQr ? 'No report PDF' : 'Checking…'}
+                  </div>
                 )}
               </div>
               <div className="min-w-0 flex-1">
                 <span className="text-[9.5px] font-black text-slate-900 block truncate">
-                  Scan for the full report
+                  {hasDownloadableReport ? 'Scan for the full report' : 'Inspection report'}
                 </span>
                 <span className="text-[7.5px] text-slate-500 leading-normal block mt-1">
-                  {hasDownloadableReport
-                    ? 'Scan to download the attached factory inspection PDF.'
-                    : 'No inspection PDF was attached during assembly.'}
+                  {downloadNotice}
                 </span>
               </div>
             </div>
@@ -515,7 +520,7 @@ export const RackFatReportModal: React.FC<RackFatReportModalProps> = ({
             <button
               type="button"
               onClick={exportPdf}
-              disabled={downloading || (hasDownloadableReport && !qrDataUrl)}
+              disabled={downloading || !currentQr || currentQr.failed}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black transition-colors shadow-md shadow-sky-600/20 disabled:opacity-50"
             >
               <Download className="w-4 h-4" />

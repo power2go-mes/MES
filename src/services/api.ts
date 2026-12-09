@@ -1342,7 +1342,16 @@ export const api = {
 
         const lifecycleStatus = String(battery.lifecycleStatus || battery.status || '').toUpperCase();
         let status = String(battery.status || 'UNKNOWN').toUpperCase();
-        if (normalizedWarehouseStatus) {
+        const assignedRack = assignedRackId
+          ? (liveRacks || []).find((rack: any) => String(rack.id) === String(assignedRackId))
+            || (soldRacks || []).find((rack: any) => String(rack.id) === String(assignedRackId))
+          : undefined;
+        const assignedRackStatus = String(assignedRack?.status || '').toUpperCase();
+        if (lifecycleStatus === 'SOLD' || assignedRackStatus === 'SOLD') {
+          status = 'SOLD';
+        } else if (assignedRackId) {
+          status = 'IN_RACK';
+        } else if (normalizedWarehouseStatus) {
           status = normalizedWarehouseStatus;
         } else if (['RELEASED', 'DISPATCHED', 'FINISHED'].includes(lifecycleStatus)) {
           status = 'IN_STOCK';
@@ -1425,7 +1434,7 @@ export const api = {
           capacityKwh: 5,
         },
       ];
-      const trendDays = Array.from({ length: 30 }, (_, index) => {
+      const trendDays = Array.from({ length: 366 }, (_, index) => {
         const date = new Date();
         date.setHours(0, 0, 0, 0);
         date.setDate(date.getDate() - (29 - index));
@@ -3139,7 +3148,9 @@ export const api = {
         ...module,
         cellCount: cellCountByModule.get(String(module.id)) ?? 0,
         cells: [],
-        assignedBatterySerial: batterySerialById.get(moduleBatteryId(module)) || undefined,
+        assignedBatterySerial: batterySerialById.get(moduleBatteryId(module))
+          ? normalizeBatterySerial(batterySerialById.get(moduleBatteryId(module)))
+          : undefined,
       })) as ModuleItem[];
     }
     if (moduleIds.length === 0) return [];
@@ -3435,61 +3446,6 @@ export const api = {
 
   async deleteBattery(id: string): Promise<void> {
     if (!rawSupabase) throw new Error('Supabase is not configured.');
-
-    const { error: releaseError } = await supabase
-      .from('bmu_units')
-      .update({
-        reserved_for_battery_id: null,
-        status: 'AVAILABLE',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('reserved_for_battery_id', id);
-
-    if (releaseError) throw releaseError;
-
-    const { error: releaseBmsError } = await supabase
-      .from('bms_units')
-      .update({
-        reserved_for_battery_id: null,
-        status: 'AVAILABLE',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('reserved_for_battery_id', id);
-
-    if (releaseBmsError) throw releaseBmsError;
-
-    const { error: releaseModulesError } = await supabase
-      .from('modules')
-      .update({
-        battery_id: null,
-        lifecycle_status: 'IN_STOCK',
-        status: 'PASSED',
-      })
-      .eq('battery_id', id);
-
-    if (releaseModulesError) throw releaseModulesError;
-
-    const { error: releaseCellsError } = await supabase
-      .from('cells')
-      .update({
-        reserved_for_battery_id: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('reserved_for_battery_id', id);
-
-    if (releaseCellsError) throw releaseCellsError;
-
-    const { error: batteryResetError } = await supabase
-      .from('batteries')
-      .update({
-        bmu_id: null,
-        bms_id: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', id);
-
-    if (batteryResetError) throw batteryResetError;
-
     const { error: deletionError } = await rawSupabase.rpc('delete_battery_cascade', { p_battery_id: id });
     if (deletionError) throw deletionError;
     return;
@@ -3575,9 +3531,13 @@ export const api = {
     });
     if (initialOrderError) throw initialOrderError;
 
+    const batteryPower = Number(prod.capacityKwh || 5).toString().replace(/\.0+$/, '').replace(/^8$/, '7.5');
+    const batteryPrefix = `P2G-BP-${batteryPower}KWH-`;
+    let batterySequence = await getNextGlobalSequence('batteries', batteryPrefix, /-(\d+)$/);
     for (let q = 0; q < data.quantity; q++) {
       const batId = `bat-${Date.now()}-${q}`;
-      const batSerial = `${prod.serialPrefix}-${String(Date.now() + q + 1).padStart(6, '0')}`;
+      const batSerial = `${batteryPrefix}${String(batterySequence).padStart(4, '0')}`;
+      batterySequence += 1;
       const modulePrefix = moduleSerialPrefix();
       let moduleSequence = await getNextGlobalSequence('modules', 'P2G-MOD-', /-(\d+)$/);
       batteryIds.push(batId);
@@ -3716,6 +3676,21 @@ export const api = {
     });
     if (error) throw error;
     const mapped = toAppValue(data || {});
+    const createdBatteryId = mapped.batteryIds?.[0];
+    const createdSerial = String(mapped.battery?.serial_number || mapped.battery?.serialNumber || '');
+    const normalizedCreatedSerial = createdSerial.replace(/^P2G-BP-8KWH-/i, 'P2G-BP-7.5KWH-');
+    const serialMatch = normalizedCreatedSerial.match(/^(.*-)(\d+)$/);
+    if (createdBatteryId && serialMatch) {
+      const [, prefix] = serialMatch;
+      const { data: serialRows } = await rawSupabase.from('batteries').select('serial_number').or('serial_number.ilike.P2G-BP-7.5KWH-%,serial_number.ilike.P2G-BP-8KWH-%');
+      const highest = Math.max(0, ...(serialRows || []).filter((row: any) => String(row.serial_number || '') !== createdSerial).map((row: any) => Number(String(row.serial_number || '').match(/-(\d+)$/)?.[1] || 0)));
+      const nextSerial = `${prefix}${String(highest + 1).padStart(serialMatch[2].length, '0')}`;
+      if (nextSerial !== createdSerial) {
+        const { error: serialError } = await rawSupabase.from('batteries').update({ serial_number: nextSerial }).eq('id', createdBatteryId);
+        if (serialError) throw serialError;
+        if (mapped.battery) mapped.battery.serial_number = nextSerial;
+      }
+    }
     return { order: mapped.order, batteryIds: mapped.batteryIds || [] };
   },
 

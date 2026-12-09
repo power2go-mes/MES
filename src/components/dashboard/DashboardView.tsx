@@ -27,6 +27,14 @@ export const DashboardView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [range, setRange] = useState<'7D' | '30D'>('7D');
+  const [trendKind, setTrendKind] = useState<'battery' | 'module'>('battery');
+  const [batteryDailyTarget, setBatteryDailyTarget] = useState(() => Number(window.localStorage.getItem('p2g_battery_daily_target_v2') || 10));
+  const [productionPeriod, setProductionPeriod] = useState<'day' | 'month' | 'year' | 'custom'>('month');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [filterDate, setFilterDate] = useState(() => new Date());
+  const [hoveredTrend, setHoveredTrend] = useState<{ label: string; value: number } | null>(null);
+  const [moduleDailyTarget, setModuleDailyTarget] = useState(() => Number(window.localStorage.getItem('p2g_module_daily_target_v2') || 20));
   const requestVersion = useRef(0);
 
   const loadStats = async () => {
@@ -158,9 +166,17 @@ export const DashboardView: React.FC = () => {
   }));
   const rackProgressTotal = Math.max(1, rackProgressRows.reduce((sum: number, row: any) => sum + row.value, 0));
   const packMax = Math.max(1, ...packRows.map((row: any) => row.value));
-  const packTrend = (stats.batteryPackTrend || []).slice(range === '7D' ? -7 : -30);
-  const moduleTrend = (stats.moduleTypeTrend || []).slice(range === '7D' ? -7 : -30);
+  const packTrend = Array.isArray(stats.batteryPackTrend) ? stats.batteryPackTrend : [];
+  const moduleTrend = Array.isArray(stats.moduleTypeTrend) ? stats.moduleTypeTrend : [];
   const trendLabels = Array.from(new Set([...packTrend, ...moduleTrend].map((point: any) => String(point.label)))).sort();
+  const filteredTrendLabels = trendLabels.filter(label => {
+    const date = new Date(`${label}T00:00:00`); const now = filterDate;
+    if (productionPeriod === 'day') return date.toDateString() === now.toDateString();
+    if (productionPeriod === 'month') return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+    if (productionPeriod === 'year') return date.getFullYear() === now.getFullYear();
+    if (!customStart) return true;
+    return date >= new Date(`${customStart}T00:00:00`) && (!customEnd || date <= new Date(`${customEnd}T23:59:59`));
+  });
   const moduleTrendNames = Array.from(new Set(moduleTrend.flatMap((point: any) => (point.series || []).map((row: any) => String(row.name)))));
   const trendSeries = [
     ...packRows.map((row: any, index: number) => ({ key: `battery:${row.label}`, name: `Battery · ${row.label}`, sourceName: row.label, kind: 'battery', color: ['#16a34a', '#f59e0b', '#0f172a'][index % 3] })),
@@ -171,13 +187,57 @@ export const DashboardView: React.FC = () => {
     const point = source.find((item: any) => String(item.label) === label);
     return Number(point?.series?.find((item: any) => String(item.name) === series.sourceName)?.value) || 0;
   };
-  const trendMax = Math.max(1, ...trendSeries.flatMap((series: any) => trendLabels.map(label => trendValue(series, label))));
+  const visibleTrendSeries = trendSeries.filter((series: any) => series.kind === trendKind);
+  const trendMax = Math.max(1, ...visibleTrendSeries.flatMap((series: any) => trendLabels.map(label => trendValue(series, label))));
+  const selectedTrendValues = filteredTrendLabels.map(label => visibleTrendSeries.reduce((sum: number, series: any) => sum + trendValue(series, label), 0));
+  const selectedTrendTarget = trendKind === 'module' ? moduleDailyTarget : batteryDailyTarget;
+  const selectedTrendScale = Math.max(1, selectedTrendTarget, ...selectedTrendValues);
   const chartWidth = 760;
   const chartHeight = 190;
   const chartPoint = (index: number, value: number) => ({
     x: trendLabels.length > 1 ? (index / (trendLabels.length - 1)) * chartWidth : chartWidth / 2,
     y: chartHeight - ((value / trendMax) * (chartHeight - 24)) - 12,
   });
+
+  const productionChart = (() => {
+    const points = Array.isArray(stats.batteryPackTrend) ? stats.batteryPackTrend : [];
+    const now = new Date();
+    const start = productionPeriod === 'day'
+      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+      : productionPeriod === 'month'
+        ? new Date(now.getFullYear(), now.getMonth() - 11, 1)
+        : customStart ? new Date(`${customStart}T00:00:00`) : new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = productionPeriod === 'custom' && customEnd ? new Date(`${customEnd}T23:59:59`) : now;
+    const buckets = new Map<string, { label: string; lv: number; hv: number }>();
+    points.forEach((point: any) => {
+      const date = new Date(`${String(point.label)}T00:00:00`);
+      if (Number.isNaN(date.getTime()) || date < start || date > end) return;
+      const key = productionPeriod === 'month' ? `${date.getFullYear()}-${date.getMonth()}` : String(point.label);
+      const label = productionPeriod === 'month' ? date.toLocaleDateString('en-US', { month: 'short' }) : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const bucket = buckets.get(key) || { label, lv: 0, hv: 0 };
+      (point.series || []).forEach((series: any) => {
+        const name = String(series.name || '').toUpperCase();
+        const isHv = /HV|7\.5|67\.5|60|70|75/.test(name);
+        const capacity = Number(String(series.name || '').match(/(\d+(?:\.\d+)?)\s*KWH/i)?.[1] || (isHv ? 7.5 : 5));
+        if (isHv) bucket.hv += Number(series.value || 0) * capacity;
+        else bucket.lv += Number(series.value || 0) * capacity;
+      });
+      buckets.set(key, bucket);
+    });
+    return Array.from(buckets.values()).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  })();
+  const productionMax = Math.max(1, ...productionChart.map(row => row.lv + row.hv));
+  const moduleChart = (() => {
+    const points = Array.isArray(stats.moduleTypeTrend) ? stats.moduleTypeTrend : [];
+    return points.filter((point: any) => {
+      const date = new Date(`${String(point.label)}T00:00:00`);
+      const now = new Date();
+      const start = productionPeriod === 'day' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6) : productionPeriod === 'month' ? new Date(now.getFullYear(), now.getMonth() - 11, 1) : customStart ? new Date(`${customStart}T00:00:00`) : new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = productionPeriod === 'custom' && customEnd ? new Date(`${customEnd}T23:59:59`) : now;
+      return date >= start && date <= end;
+    }).map((point: any) => ({ label: new Date(`${point.label}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), value: (point.series || []).reduce((sum: number, row: any) => sum + Number(row.value || 0), 0) }));
+  })();
+  const moduleChartMax = Math.max(moduleDailyTarget, 1, ...moduleChart.map(row => row.value));
 
   const deleteBattery = async (battery: any) => {
     if (!window.confirm(`Delete battery ${battery.serialNumber}? Its reserved cells and controllers will return to inventory.`)) return;
@@ -261,26 +321,51 @@ export const DashboardView: React.FC = () => {
           ))}
         </section>
 
+        {false && <Panel
+          eyebrow="Production report"
+          title={`Production Report - ${new Date().getFullYear()}`}
+          action={<div className="flex flex-wrap items-center gap-2">
+            {(['day', 'month', 'custom'] as const).map(period => <button key={period} type="button" onClick={() => setProductionPeriod(period)} className={`rounded-lg px-3 py-1.5 text-[10px] font-black capitalize ${productionPeriod === period ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>{period === 'day' ? 'Day' : period === 'month' ? 'Month' : 'Custom'}</button>)}
+            {productionPeriod === 'custom' && <><input type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-[10px]" /><span className="text-[10px] text-slate-400">to</span><input type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-[10px]" /></>}
+          </div>}
+        >
+          <div className="mt-5 grid grid-cols-3 gap-3 text-center">
+            {[['Total production', productionChart.reduce((sum, row) => sum + row.lv + row.hv, 0)], ['LV production', productionChart.reduce((sum, row) => sum + row.lv, 0)], ['HV production', productionChart.reduce((sum, row) => sum + row.hv, 0)]].map(([label, value]) => <div key={String(label)}><p className="text-[9px] font-black uppercase text-slate-400">{label}</p><p className="mt-1 text-lg font-black text-slate-900">{Number(value).toFixed(1)} kWh</p></div>)}
+          </div>
+          <div className="mt-6 h-64 border-b border-l border-slate-200 px-3 pb-5 pt-3">
+            {productionChart.length === 0 ? <div className="grid h-full place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="flex h-full items-end gap-2">
+              {productionChart.map(row => { const total = row.lv + row.hv; const height = Math.max(3, (total / productionMax) * 100); const lvHeight = total ? (row.lv / total) * height : 0; return <div key={row.label} className="flex h-full flex-1 flex-col items-center justify-end"><div className="flex w-full max-w-12 flex-col justify-end" style={{ height: `${height}%` }}><div className="bg-amber-400" style={{ height: `${height - lvHeight}%` }} title={`HV: ${row.hv.toFixed(1)} kWh`} /><div className="bg-blue-600" style={{ height: `${lvHeight}%` }} title={`LV: ${row.lv.toFixed(1)} kWh`} /></div><span className="mt-2 text-[9px] text-slate-500">{row.label}</span></div>; })}
+            </div>}
+          </div>
+          <div className="mt-3 flex gap-4 text-[10px] font-bold text-slate-500"><span><i className="mr-1 inline-block h-2 w-2 bg-blue-600" />LV</span><span><i className="mr-1 inline-block h-2 w-2 bg-amber-400" />HV</span></div>
+          <div className="mt-8 border-t border-slate-100 pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Module production</p><p className="text-sm font-black text-slate-800">Daily module output</p></div><label className="flex items-center gap-2 text-[10px] font-bold text-slate-500">Daily target <input type="number" min="0" step="1" value={moduleDailyTarget} onChange={event => { const value = Math.max(0, Number(event.target.value) || 0); setModuleDailyTarget(value); window.localStorage.setItem('p2g_module_daily_target_v2', String(value)); }} className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs text-slate-800" /> modules</label></div>
+            <div className="relative mt-4 h-44 border-b border-l border-slate-200 px-2 pb-5 pt-2"><div className="pointer-events-none absolute inset-x-2 border-t-2 border-dotted border-emerald-500" style={{ bottom: `${Math.min(100, (moduleDailyTarget / moduleChartMax) * 100)}%` }} /><div className="flex h-full items-end gap-1.5">{moduleChart.length === 0 ? <div className="grid h-full w-full place-items-center text-xs text-slate-400">No module data for this period</div> : moduleChart.map(row => <div key={row.label} className="group relative flex h-full flex-1 items-end"><div className="w-full rounded-t bg-slate-700 transition-colors group-hover:bg-emerald-600" style={{ height: `${Math.max(2, (row.value / moduleChartMax) * 100)}%` }}><span className="pointer-events-none absolute bottom-full left-1/2 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded bg-slate-900 px-2 py-1 text-[10px] font-bold text-white group-hover:block">{row.label}: {row.value} modules</span></div></div>)}</div></div>
+            <div className="mt-2 flex items-center justify-between text-[9px] text-slate-400"><span>{moduleChart[0]?.label || ''}</span><span className="font-bold text-emerald-600">Daily target: {moduleDailyTarget}</span><span>{moduleChart[moduleChart.length - 1]?.label || ''}</span></div>
+          </div>
+        </Panel>}
+
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.65fr,1fr]">
           <Panel
             eyebrow="Output rhythm"
             title="Production by type"
             action={
-              <div className="flex rounded-xl bg-slate-100 p-1">
-                {(['7D', '30D'] as const).map(item => (
+              <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1"><button type="button" aria-label="Previous period" onClick={() => setFilterDate(current => { const next = new Date(current); if (productionPeriod === 'day') next.setDate(next.getDate() - 1); else if (productionPeriod === 'year') next.setFullYear(next.getFullYear() - 1); else next.setMonth(next.getMonth() - 1); return next; })} className="px-1 text-lg text-slate-500">‹</button><span className="min-w-20 text-center text-xs font-bold text-slate-700">{productionPeriod === 'day' ? filterDate.toLocaleDateString('en-GB') : productionPeriod === 'year' ? filterDate.getFullYear() : `${String(filterDate.getMonth() + 1).padStart(2, '0')}/${filterDate.getFullYear()}`}</span><button type="button" aria-label="Next period" onClick={() => setFilterDate(current => { const next = new Date(current); if (productionPeriod === 'day') next.setDate(next.getDate() + 1); else if (productionPeriod === 'year') next.setFullYear(next.getFullYear() + 1); else next.setMonth(next.getMonth() + 1); return next; })} className="px-1 text-lg text-slate-500">›</button></div><div className="flex rounded-xl bg-slate-100 p-1">{(['battery', 'module'] as const).map(item => <button key={item} type="button" onClick={() => setTrendKind(item)} className={`rounded-lg px-3 py-1.5 text-[10px] font-black capitalize ${trendKind === item ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500'}`}>{item}</button>)}</div><label className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-500">Target <input type="number" min="0" step="1" value={trendKind === 'module' ? moduleDailyTarget : batteryDailyTarget} onChange={event => { const value = Math.max(0, Number(event.target.value) || 0); if (trendKind === 'module') { setModuleDailyTarget(value); window.localStorage.setItem('p2g_module_daily_target_v2', String(value)); } else { setBatteryDailyTarget(value); window.localStorage.setItem('p2g_battery_daily_target_v2', String(value)); } }} className="w-12 rounded border border-slate-200 px-1 py-0.5 text-right text-xs text-slate-800" /></label><div className="flex rounded-xl bg-slate-100 p-1">
+                {(['day', 'month', 'year', 'custom'] as const).map(item => (
                   <button
                     key={item}
                     type="button"
-                    onClick={() => setRange(item)}
+                    onClick={() => setProductionPeriod(item)}
                     className={`rounded-lg px-3 py-1.5 text-[10px] font-black transition-all ${
-                      range === item ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                      productionPeriod === item ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
                     }`}
                   >
-                    {item}
+                    {item[0].toUpperCase() + item.slice(1)}
                   </button>
                 ))}
-              </div>
+                {productionPeriod === 'custom' && <><input aria-label="Custom start date" type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} className="h-8 w-[116px] rounded-lg border border-slate-200 bg-white px-2 text-[10px]" /><span className="text-[10px] text-slate-400">to</span><input aria-label="Custom end date" type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} className="h-8 w-[116px] rounded-lg border border-slate-200 bg-white px-2 text-[10px]" /></>}
+              </div></div>
             }
           >
             <div className="mt-6 border-b border-slate-100 px-1">
@@ -288,35 +373,23 @@ export const DashboardView: React.FC = () => {
                 <div className="grid h-56 place-items-center text-xs text-slate-400">No production trend data yet</div>
               ) : (
                 <>
-                  <div className="h-56 w-full overflow-hidden">
-                    <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} preserveAspectRatio="none" className="h-full w-full" role="img" aria-label="Battery and module production by type">
+                  <div className="relative h-56 w-full overflow-hidden">
+                    <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} preserveAspectRatio="none" className="h-full w-full" role="img" aria-label={`${trendKind} production by date`}>
                       {[0, 1, 2, 3].map((line) => (
-                        <line key={line} x1="0" x2={chartWidth} y1={12 + line * ((chartHeight - 24) / 3)} y2={12 + line * ((chartHeight - 24) / 3)} stroke="#e2e8f0" strokeDasharray="3 5" />
+                        <g key={line}><line x1="0" x2={chartWidth} y1={12 + line * ((chartHeight - 24) / 3)} y2={12 + line * ((chartHeight - 24) / 3)} stroke="#e2e8f0" strokeDasharray="3 5" /><text x="2" y={17 + line * ((chartHeight - 24) / 3)} fill="#64748b" fontSize="10">{Math.round(selectedTrendScale * (3 - line) / 3)}</text></g>
                       ))}
-                      {trendSeries.map((series: any) => {
-                        const points = trendLabels.map((label, index) => chartPoint(index, trendValue(series, label)));
-                        return (
-                          <g key={series.key}>
-                            <polyline points={points.map((point: any) => `${point.x},${point.y}`).join(' ')} fill="none" stroke={series.color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-                            {points.map((point: any, index: number) => {
-                              const value = trendValue(series, trendLabels[index]);
-                              return (
-                                <circle key={`${series.key}-${index}`} cx={point.x} cy={point.y} r="3.5" fill={series.color}>
-                                  <title>{`${series.name} | ${trendLabels[index]}: ${value}`}</title>
-                                </circle>
-                              );
-                            })}
-                          </g>
-                        );
-                      })}
+                      <line x1="0" x2={chartWidth} y1={chartHeight - ((selectedTrendTarget / selectedTrendScale) * (chartHeight - 24)) - 12} y2={chartHeight - ((selectedTrendTarget / selectedTrendScale) * (chartHeight - 24)) - 12} stroke="#dc2626" strokeWidth="1.5" />
+                      <text x="12" y={chartHeight - ((selectedTrendTarget / selectedTrendScale) * (chartHeight - 24)) - 17} fill="#dc2626" fontSize="11" fontWeight="700">Target</text>
+                      {selectedTrendValues.map((value, index) => { const slot = chartWidth / Math.max(1, filteredTrendLabels.length); const barWidth = Math.min(52, Math.max(14, slot - 12)); const x = index * slot + (slot - barWidth) / 2; const height = (value / selectedTrendScale) * (chartHeight - 24); return <g key={filteredTrendLabels[index]}><rect x={x} y={chartHeight - height - 12} width={barWidth} height={height} fill="#5596ee" rx="2" onMouseEnter={() => setHoveredTrend({ label: filteredTrendLabels[index], value })} onMouseLeave={() => setHoveredTrend(null)} /></g>; })}
                     </svg>
+                    {hoveredTrend && <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-center text-[10px] font-bold text-white shadow-lg"><div>{hoveredTrend.label}</div><div className="mt-0.5 font-normal">{hoveredTrend.value} {trendKind === 'module' ? 'modules' : 'battery packs'} · target {selectedTrendTarget}</div></div>}
                   </div>
                   <div className="flex justify-between text-[9px] font-mono text-slate-400">
-                    <span>{String(trendLabels[0] || '').slice(5)}</span>
-                    <span>{String(trendLabels[trendLabels.length - 1] || '').slice(5)}</span>
+                    <span>{String(filteredTrendLabels[0] || '').slice(5)}</span>
+                    <span>{String(filteredTrendLabels[filteredTrendLabels.length - 1] || '').slice(5)}</span>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 pb-3 text-[10px] font-semibold text-slate-500">
-                    {trendSeries.map((series: any) => (
+                    {visibleTrendSeries.map((series: any) => (
                       <span key={series.key} className="flex items-center gap-1.5">
                         <i className="h-2 w-2 rounded-full" style={{ background: series.color }} />
                         {series.name}

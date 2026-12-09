@@ -244,11 +244,10 @@ begin
     if not found then raise exception 'Product template % not found or inactive', p_product_id; end if;
 
     perform pg_advisory_xact_lock(hashtext('P2G-battery-serials'));
-    if (case when coalesce(v_product.capacity_kwh, 5) = 8 then 7.5 else coalesce(v_product.capacity_kwh, 5) end) <= 5.5 then
-        v_next_number := nextval('public.battery_pack_5kwh_serial_seq');
-    else
-        v_next_number := nextval('public.battery_pack_7_5kwh_serial_seq');
-    end if;
+    select coalesce(max((regexp_match(serial_number, '-(\d+)$'))[1]::integer), 0) + 1
+      into v_next_number
+      from public.batteries
+     where serial_number like 'P2G-BP-' || regexp_replace(to_char(case when coalesce(v_product.capacity_kwh, 5) = 8 then 7.5 else coalesce(v_product.capacity_kwh, 5) end, 'FM999990.##'), '0+$', '') || 'KWH-%';
         v_battery_serial := 'P2G-BP-' || regexp_replace(to_char(case when coalesce(v_product.capacity_kwh, 5) = 8 then 7.5 else coalesce(v_product.capacity_kwh, 5) end, 'FM999990.##'), '0+$', '') || 'KWH-' || to_char(current_date, 'DDMM') || '-' || lpad(v_next_number::text, 4, '0');
 
     insert into public.production_orders (id, order_number, product_id, target_quantity, quantity_in_process, status)

@@ -59,6 +59,7 @@ export const RackAssemblyView: React.FC = () => {
   const [batterySearch, setBatterySearch] = useState('');
   const [draggedSlotIndex, setDraggedSlotIndex] = useState<number | null>(null);
   const batteryPageRequestRef = useRef(false);
+  const batteryLoadVersionRef = useRef(0);
   const batterySearchInitializedRef = useRef(false);
   const assemblyInFlightRef = useRef(false);
 
@@ -92,12 +93,12 @@ export const RackAssemblyView: React.FC = () => {
     || location.trim() !== (editingRack.location || 'RACK_ASSEMBLY')
   ));
 
-  const loadData = async (page = 0) => {
-    if (batteryPageRequestRef.current) return;
+  const loadData = async (page = 0, silent = false) => {
+    const loadVersion = ++batteryLoadVersionRef.current;
     batteryPageRequestRef.current = true;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
-      const pageSize = 50;
+      const pageSize = 1000;
       const [allBatteries, allRacks, shells] = await Promise.all([
         api.getBatterySummaries({ limit: pageSize, offset: page * pageSize, statuses: ['RELEASED', 'FINISHED', 'WAREHOUSE'], search: batterySearch }),
         api.getRacks(),
@@ -179,6 +180,7 @@ export const RackAssemblyView: React.FC = () => {
           setSelected(current => current.filter(id => !assignedBatteryIds.has(id)));
         }
       }
+      if (loadVersion !== batteryLoadVersionRef.current) return;
       setBatteryPage(page);
       setHasMoreBatteries(allBatteries.length === pageSize);
       setRacks(allRacks);
@@ -186,21 +188,12 @@ export const RackAssemblyView: React.FC = () => {
     } catch (error: any) {
       addNotification('error', 'Rack Load Failed', error.message || 'Could not load rack data.');
     } finally {
-      batteryPageRequestRef.current = false;
-      setLoading(false);
+      if (loadVersion === batteryLoadVersionRef.current) batteryPageRequestRef.current = false;
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => { void loadData(); }, [refreshKey, rackAssemblyEditId]);
-
-  useEffect(() => {
-    if (!batterySearchInitializedRef.current) {
-      batterySearchInitializedRef.current = true;
-      return;
-    }
-    const timer = window.setTimeout(() => { void loadData(0); }, 300);
-    return () => window.clearTimeout(timer);
-  }, [batterySearch]);
 
   // Filter shells by voltage tier
   const availableShells = shellTemplates.filter(s => s.voltageType === selectedVoltage);

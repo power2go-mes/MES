@@ -1598,7 +1598,7 @@ export const InventoryView: React.FC = () => {
                               serial: m.serialNumber,
                               itemType: 'MODULE',
                               metadata: {
-                                CELLS: m.cells.length,
+                                CELLS: m.cellCount ?? m.cells.length,
                                 STATUS: getModuleDisplayStatus(m),
                               },
                             });
@@ -1802,8 +1802,19 @@ export const InventoryView: React.FC = () => {
                         <Eye className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => {
+                        onClick={async () => {
                           setReportBattery(b);
+                          const needsCells = (b.modules || []).some(m => !m.cells || m.cells.length === 0);
+                          if (needsCells) {
+                            try {
+                              const detail = await api.getBattery(b.id);
+                              if (detail?.battery) {
+                                setReportBattery(detail.battery);
+                              }
+                            } catch {
+                              // Keep summary battery if detail fetch fails
+                            }
+                          }
                         }}
                         className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
                         title="Export reports"
@@ -1885,6 +1896,7 @@ export const InventoryView: React.FC = () => {
                   const displaySerial = displayRackSerial(serial);
                   const displayTemplate = displayRackTemplate(template, rack);
                   const status = getRackDisplayStatus(rack);
+                  const canEditRackPacks = String(rack.status || '').toUpperCase() === 'IN_STOCK' && !isItemIssued(rack);
                   const isCab = rack.shellType === 'CABINET' || String(template).includes('CAB') || String(serial).includes('CAB') || ['RACK_45KWH', 'RACK_60KWH', 'RACK_70KWH', 'RACK_75KWH'].includes(String(template));
                   const serialCapMatch = String(serial).match(/(?:RACK|CAB)-(\d+(?:\.\d+)?)KWH/i);
                   const effectiveCap = Number(rack.actualCapacityKwh || (serialCapMatch ? parseFloat(serialCapMatch[1]) : 0));
@@ -1965,7 +1977,7 @@ export const InventoryView: React.FC = () => {
                         </button>
                         <button onClick={() => { setQrData({ title: `Rack QR: ${displaySerial}`, qrPayload: rack.qrCode || rack.qr_code || `${serial}|RACK:${rack.id}`, serial: displaySerial, itemType: 'RACK', metadata: { TEMPLATE: displayTemplate, LOCATION: rack.location || '-', STATUS: status } }); setQrModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Print QR"><QrCode className="w-4 h-4" /></button>
                         <button onClick={() => { setRackEditTarget(rack); setRackEditSuffix(String(serial).match(/-(\d{4})$/)?.[1] || ''); }} className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="Edit rack serial"><Pencil className="w-4 h-4" /></button>
-                        <button disabled={status !== 'IN_STOCK' || isItemIssued(rack)} onClick={() => { setRackAssemblyEditId(rack.id); setActiveView('rack-assembly'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30" title={status !== 'IN_STOCK' || isItemIssued(rack) ? 'Only unissued in-stock racks can be edited' : 'Edit rack packs'}><Pencil className="w-4 h-4" /></button>
+                        <button disabled={!canEditRackPacks} onClick={() => { setRackAssemblyEditId(rack.id); setActiveView('rack-assembly'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30" title={!canEditRackPacks ? 'Only unissued racks with IN_STOCK status can be edited' : 'Edit rack packs'}><Pencil className="w-4 h-4" /></button>
                         <button onClick={async () => { if (!window.confirm(`Delete rack ${displaySerial}? Its connected packs will be returned to inventory.`)) return; try { await api.deleteRack(rack.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete rack"><Trash2 className="w-4 h-4" /></button>
                       </td>
                     </tr>
