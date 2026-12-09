@@ -637,10 +637,14 @@ export const InventoryView: React.FC = () => {
   };
 
   const getBatteryDisplayStatus = (battery: BatteryUnit, assignedRack?: any) => {
+    const rackObj = assignedRack || racks.find(rack => (rack.batteryIds || []).includes(battery.id));
+    const batteryLifecycleStatus = String(battery.lifecycleStatus || (battery as any).lifecycle_status || '').toUpperCase();
+    if (String(rackObj?.status || '').toUpperCase() === 'SOLD'
+      || String(battery.status || '').toUpperCase() === 'SOLD'
+      || batteryLifecycleStatus === 'SOLD') return 'SOLD';
     const issuedStatus = getIssuedDisplayStatus(battery);
     if (issuedStatus) return issuedStatus;
     // An installed pack follows its rack's current warehouse location.
-    const rackObj = assignedRack || racks.find(rack => (rack.batteryIds || []).includes(battery.id));
     if (rackObj) {
       const rackWarehouseStatus = warehouseEntityStatuses[`RACK:${rackObj.id}`];
       const rackNormalized = rackWarehouseStatus ? String(rackWarehouseStatus).toUpperCase() : '';
@@ -1896,7 +1900,7 @@ export const InventoryView: React.FC = () => {
                   const displaySerial = displayRackSerial(serial);
                   const displayTemplate = displayRackTemplate(template, rack);
                   const status = getRackDisplayStatus(rack);
-                  const canEditRackPacks = String(rack.status || '').toUpperCase() === 'IN_STOCK' && !isItemIssued(rack);
+                  const canEditRackPacks = !isItemIssued(rack);
                   const isCab = rack.shellType === 'CABINET' || String(template).includes('CAB') || String(serial).includes('CAB') || ['RACK_45KWH', 'RACK_60KWH', 'RACK_70KWH', 'RACK_75KWH'].includes(String(template));
                   const serialCapMatch = String(serial).match(/(?:RACK|CAB)-(\d+(?:\.\d+)?)KWH/i);
                   const effectiveCap = Number(rack.actualCapacityKwh || (serialCapMatch ? parseFloat(serialCapMatch[1]) : 0));
@@ -1977,7 +1981,7 @@ export const InventoryView: React.FC = () => {
                         </button>
                         <button onClick={() => { setQrData({ title: `Rack QR: ${displaySerial}`, qrPayload: rack.qrCode || rack.qr_code || `${serial}|RACK:${rack.id}`, serial: displaySerial, itemType: 'RACK', metadata: { TEMPLATE: displayTemplate, LOCATION: rack.location || '-', STATUS: status } }); setQrModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Print QR"><QrCode className="w-4 h-4" /></button>
                         <button onClick={() => { setRackEditTarget(rack); setRackEditSuffix(String(serial).match(/-(\d{4})$/)?.[1] || ''); }} className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="Edit rack serial"><Pencil className="w-4 h-4" /></button>
-                        <button disabled={!canEditRackPacks} onClick={() => { setRackAssemblyEditId(rack.id); setActiveView('rack-assembly'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30" title={!canEditRackPacks ? 'Only unissued racks with IN_STOCK status can be edited' : 'Edit rack packs'}><Pencil className="w-4 h-4" /></button>
+                        <button disabled={!canEditRackPacks} onClick={() => { setRackAssemblyEditId(rack.id); setActiveView('rack-assembly'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30" title={!canEditRackPacks ? 'Return this issued rack before editing its packs' : 'Edit rack packs'}><Pencil className="w-4 h-4" /></button>
                         <button onClick={async () => { if (!window.confirm(`Delete rack ${displaySerial}? Its connected packs will be returned to inventory.`)) return; try { await api.deleteRack(rack.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete rack"><Trash2 className="w-4 h-4" /></button>
                       </td>
                     </tr>
