@@ -90,7 +90,6 @@ export const RackAssemblyView: React.FC = () => {
   const hasRackEditChanges = Boolean(editingRack && (
     desiredPackIds.length !== existingRackPackIds.length
     || desiredPackIds.some((id, index) => id !== existingRackPackIds[index])
-    || location.trim() !== (editingRack.location || 'RACK_ASSEMBLY')
   ));
 
   const loadData = async (page = 0, silent = false) => {
@@ -323,7 +322,7 @@ export const RackAssemblyView: React.FC = () => {
       const removedNames = removedIds.map(id => batteries.find(item => item.id === id)?.serialNumber || id).join(', ');
       const confirmText = removedIds.length
         ? `Save these rack changes? Removed pack(s) ${removedNames} will return to IN_STOCK.`
-        : 'Save the pack layout and rack location changes?';
+        : 'Save the pack layout changes?';
       if (!window.confirm(confirmText)) return;
     }
     assemblyInFlightRef.current = true;
@@ -763,7 +762,7 @@ export const RackAssemblyView: React.FC = () => {
                       <span className="text-[10px] font-bold uppercase text-slate-500">Rack Location</span>
                       <input
                         value={location}
-                        onChange={e => setLocation(e.target.value)}
+                        readOnly
                         aria-label="Rack location"
                         placeholder="Warehouse or location"
                         className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold focus:outline-hidden focus:border-emerald-600"
@@ -1385,7 +1384,7 @@ export const RackAssemblyView: React.FC = () => {
                 {editingRack && replacementSlotIndex !== null && !replacementBatteryId ? (
                   <p className="text-center text-xs text-slate-400 mt-2">Select a replacement pack for Slot #{replacementSlotIndex + 1}.</p>
                 ) : editingRack && !hasRackEditChanges ? (
-                  <p className="text-center text-xs text-slate-400 mt-2">Add, remove, replace, reorder packs, or change location to enable saving.</p>
+                  <p className="text-center text-xs text-slate-400 mt-2">Add, remove, replace, or reorder packs to enable saving.</p>
                 ) : !editingRack && selected.length === 0 && (
                   <p className="text-center text-xs text-slate-400 mt-2">
                     Please select at least 1 battery pack module to assemble.

@@ -191,7 +191,7 @@ export const DashboardView: React.FC = () => {
   const trendMax = Math.max(1, ...visibleTrendSeries.flatMap((series: any) => trendLabels.map(label => trendValue(series, label))));
   const selectedTrendValues = filteredTrendLabels.map(label => visibleTrendSeries.reduce((sum: number, series: any) => sum + trendValue(series, label), 0));
   const selectedTrendTarget = trendKind === 'module' ? moduleDailyTarget : batteryDailyTarget;
-  const selectedTrendScale = Math.max(1, selectedTrendTarget, ...selectedTrendValues);
+  const selectedTrendScale = Math.ceil(Math.max(1, selectedTrendTarget, ...selectedTrendValues) * 1.2 / 3) * 3;
   const chartWidth = 760;
   const chartHeight = 190;
   const chartPoint = (index: number, value: number) => ({
@@ -369,11 +369,16 @@ export const DashboardView: React.FC = () => {
             }
           >
             <div className="mt-6 border-b border-slate-100 px-1">
+              <div className="mb-5 flex flex-wrap gap-8 rounded-xl bg-slate-50 px-4 py-3">
+                <div><p className="text-[10px] font-semibold text-slate-500">Selected period</p><p className="text-2xl font-black text-slate-900">{selectedTrendValues.reduce((sum, value) => sum + value, 0).toLocaleString()} <span className="text-xs font-medium text-slate-500">{trendKind === 'module' ? 'modules' : 'packs'}</span></p></div>
+                <div><p className="text-[10px] font-semibold text-slate-500">Daily target</p><p className="text-2xl font-black text-emerald-600">{selectedTrendTarget}</p></div>
+                <div className="self-center text-xs text-slate-500">Counts records by creation date across all statuses.</div>
+              </div>
               {trendLabels.length === 0 ? (
                 <div className="grid h-56 place-items-center text-xs text-slate-400">No production trend data yet</div>
               ) : (
                 <>
-                  <div className="relative h-56 w-full overflow-hidden">
+                  <div className="relative h-72 w-full overflow-hidden pl-8">
                     <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} preserveAspectRatio="none" className="h-full w-full" role="img" aria-label={`${trendKind} production by date`}>
                       {[0, 1, 2, 3].map((line) => (
                         <g key={line}><line x1="0" x2={chartWidth} y1={12 + line * ((chartHeight - 24) / 3)} y2={12 + line * ((chartHeight - 24) / 3)} stroke="#e2e8f0" strokeDasharray="3 5" /><text x="2" y={17 + line * ((chartHeight - 24) / 3)} fill="#64748b" fontSize="10">{Math.round(selectedTrendScale * (3 - line) / 3)}</text></g>

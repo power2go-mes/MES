@@ -1437,7 +1437,7 @@ export const api = {
       const trendDays = Array.from({ length: 366 }, (_, index) => {
         const date = new Date();
         date.setHours(0, 0, 0, 0);
-        date.setDate(date.getDate() - (29 - index));
+        date.setDate(date.getDate() - (365 - index));
         return date.toISOString().slice(0, 10);
       });
       const moduleTrendCounts = new Map<string, Map<string, number>>();
@@ -1454,7 +1454,7 @@ export const api = {
         const day = String(battery.created_at || '').slice(0, 10);
         const status = String(battery.status || '').toUpperCase();
         const name = battery.product_templates?.name || 'Unnamed Pack';
-        if (!trendDays.includes(day) || !['FINISHED', 'RELEASED', 'DISPATCHED', 'WAREHOUSE'].includes(status)) return;
+        if (!trendDays.includes(day)) return;
         const values = batteryTrendCounts.get(day) || new Map<string, number>();
         values.set(name, (values.get(name) || 0) + 1);
         batteryTrendCounts.set(day, values);
