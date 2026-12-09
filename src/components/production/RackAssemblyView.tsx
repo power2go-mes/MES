@@ -99,7 +99,7 @@ export const RackAssemblyView: React.FC = () => {
     try {
       const pageSize = 1000;
       const [allBatteries, allRacks, shells] = await Promise.all([
-        api.getBatterySummaries({ limit: pageSize, offset: page * pageSize, statuses: ['RELEASED', 'FINISHED', 'WAREHOUSE'], search: batterySearch }),
+        api.getBatterySummaries({ limit: pageSize, offset: page * pageSize }),
         api.getRacks(),
         api.getRackShellTemplates(Boolean(rackAssemblyEditId)),
       ]);
