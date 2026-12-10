@@ -2,17 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import {
-  Activity, AlertTriangle, ArrowUpRight, Boxes, CalendarCheck, ChevronRight, PackageCheck,
-  Cpu, Factory, Layers, Pencil, RefreshCw, ShieldCheck, Sparkles, Trash2,
-  Truck, Zap,
+  Activity, AlertTriangle, ArrowUpRight, Boxes, ChevronRight, PackageCheck,
+  Cpu, Factory, Layers, Pencil, RefreshCw, ShieldCheck, Trash2,
+  Zap,
 } from 'lucide-react';
-
-const navActions = [
-  { label: 'Receive cells', view: 'supplier', icon: Truck },
-  { label: 'Plan production', view: 'planning', icon: CalendarCheck },
-  { label: 'Open production', view: 'production', icon: Factory },
-  { label: 'View inventory', view: 'inventory', icon: Boxes },
-];
 
 const pipeline = [
   ['01', 'Receiving', 'supplier'], ['02', 'Cell testing', 'production'],
@@ -322,26 +315,6 @@ export const DashboardView: React.FC = () => {
           </div>
         </section></>}
 
-        {/* Quick Studio Navigation */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 stagger-children">
-          {navActions.map(({ label, view, icon: Icon }) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setActiveView(view as any)}
-              className="studio-card-hover group flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-emerald-500 hover:shadow-md"
-            >
-              <span className="flex items-center gap-3">
-                <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <span className="text-sm font-black text-slate-800">{label}</span>
-              </span>
-              <ArrowUpRight className="h-4 w-4 text-slate-300 transition group-hover:text-emerald-600" />
-            </button>
-          ))}
-        </section>
-
         {false && <Panel
           eyebrow="Production report"
           title={`Production Report - ${new Date().getFullYear()}`}
@@ -367,7 +340,7 @@ export const DashboardView: React.FC = () => {
         </Panel>}
 
         {/* Production Rhythm & Inventory Composition */}
-        <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.65fr,1fr]">
+        <section className="grid grid-cols-1 gap-5">
           <Panel title="Production" action={<label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>Month</span><input aria-label="Production month" type="month" value={selectedProductionMonth} onChange={event => setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label>}>
             <div className="mt-6 border-b border-slate-100 px-1 pb-3">
               <div className="mb-4 flex flex-wrap gap-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-semibold transition ${hiddenProductionSeries.includes(key) ? 'bg-slate-100 text-slate-400 line-through' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}><i className="h-2 w-2 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
