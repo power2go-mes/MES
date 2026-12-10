@@ -37,6 +37,7 @@ export const DashboardView: React.FC = () => {
   const [moduleDailyTarget, setModuleDailyTarget] = useState(() => Number(window.localStorage.getItem('p2g_module_daily_target_v2') || 20));
   const [hiddenProductionSeries, setHiddenProductionSeries] = useState<string[]>([]);
   const [hoveredProduction, setHoveredProduction] = useState<{ name: string; value: number; date: string } | null>(null);
+  const [selectedProductionMonth, setSelectedProductionMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const requestVersion = useRef(0);
 
   const loadStats = async () => {
@@ -244,8 +245,9 @@ export const DashboardView: React.FC = () => {
   const groupedProduction = dailyProductionTrend.filter((point: any) => {
     const date = new Date(`${String(point.label)}T00:00:00`);
     const now = new Date();
-    const start = productionPeriod === 'day' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6) : productionPeriod === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1) : productionPeriod === 'year' ? new Date(now.getFullYear(), 0, 1) : customStart ? new Date(`${customStart}T00:00:00`) : new Date(now.getFullYear(), now.getMonth(), 1);
-    const end = productionPeriod === 'custom' && customEnd ? new Date(`${customEnd}T23:59:59`) : now;
+    const [selectedYear, selectedMonth] = selectedProductionMonth.split('-').map(Number);
+    const start = productionPeriod === 'day' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6) : productionPeriod === 'month' ? new Date(selectedYear, selectedMonth - 1, 1) : productionPeriod === 'year' ? new Date(now.getFullYear(), 0, 1) : customStart ? new Date(`${customStart}T00:00:00`) : new Date(selectedYear, selectedMonth - 1, 1);
+    const end = productionPeriod === 'custom' && customEnd ? new Date(`${customEnd}T23:59:59`) : productionPeriod === 'month' ? new Date(selectedYear, selectedMonth, 0, 23, 59, 59) : now;
     return date >= start && date <= end;
   });
   const productionSeries = [
@@ -365,7 +367,7 @@ export const DashboardView: React.FC = () => {
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.65fr,1fr]">
-          <Panel title="Production">
+          <Panel title="Production" action={<label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>Month</span><input aria-label="Production month" type="month" value={selectedProductionMonth} onChange={event => setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label>}>
             <div className="mt-6 border-b border-slate-100 px-1 pb-3">
               <div className="mb-4 flex flex-wrap gap-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-semibold transition ${hiddenProductionSeries.includes(key) ? 'bg-slate-100 text-slate-400 line-through' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}><i className="h-2 w-2 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
               {groupedProduction.length === 0 ? <div className="grid h-56 place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="w-full overflow-visible">
