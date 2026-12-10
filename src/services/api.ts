@@ -1054,7 +1054,7 @@ export const api = {
         .select('id', { count: 'exact', head: true })
         .not('issued_to_person', 'is', null);
       const detailRequests = [
-        { name: 'modules', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,battery:batteries(product_templates(capacity_kwh,num_modules))'))) },
+        { name: 'modules', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('modules').select('id,battery_id,lifecycle_status,module_type,status,created_at,serial_number,welding_result_json,battery:batteries(product_templates(capacity_kwh,num_modules))'))) },
         { name: 'batteries', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('batteries').select('id,bms_id,bmu_id,progress_percent,status,lifecycle_status,created_at,product_id,serial_number,product_templates(name,capacity_kwh)'))) },
         { name: 'racks', load: () => fetchAllQueryRows(() => applyDateRange(rawSupabase.from('racks').select('id,status,rack_template_code,required_pack_count,required_pack_template_code,created_at,serial_number'))) },
         { name: 'rack_packs', load: () => fetchAllQueryRows(() => rawSupabase.from('rack_packs').select('rack_id,battery_id,battery:batteries(product_templates(capacity_kwh))')) },
@@ -1467,6 +1467,18 @@ export const api = {
         label,
         series: Array.from(livePackCounts.keys()).map(name => ({ name, value: batteryTrendCounts.get(label)?.get(name) || 0 })),
       }));
+      const dailyProductionTrend = trendDays.map(label => {
+        const modulesForDay = (liveModules || []).filter((module: any) => String(module.created_at || '').slice(0, 10) === label);
+        const batteriesForDay = (liveBatteries || []).filter((battery: any) => String(battery.created_at || '').slice(0, 10) === label);
+        return {
+          label,
+          moduleAssembly: modulesForDay.length,
+          laserWelding: modulesForDay.filter((module: any) => Boolean(module.welding_result_json?.status || module.weldingResult?.status)).length,
+          packAssembled: batteriesForDay.filter((battery: any) => ['ASSEMBLY', 'RELEASED', 'FINISHED', 'DISPATCHED', 'WAREHOUSE'].some((status) => String(battery.status || battery.lifecycle_status || '').toUpperCase().includes(status))).length,
+          packEnteredSoftware: batteriesForDay.length,
+          kwh: batteriesForDay.reduce((total: number, battery: any) => total + Number(battery.product_templates?.capacity_kwh || 0), 0),
+        };
+      });
       const isAvailableController = (controller: any, linkedIds: Set<string>, id: string) => (
         String(controller.status || '').toUpperCase() === 'AVAILABLE'
         && !controller.reserved_for_battery_id
@@ -1612,6 +1624,7 @@ export const api = {
           ? liveBatteryPackTrend
           : (Array.isArray(data?.batteryPackTrend) ? data.batteryPackTrend : []),
         moduleTypeTrend: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleTypeTrend : moduleTypeTrend,
+        dailyProductionTrend: detailFailures.some(item => item.request === 'modules' || item.request === 'batteries') ? previousDashboardStats?.dailyProductionTrend : dailyProductionTrend,
         soldRackSerialNumbers: detailFailures.some(item => item.request === 'sold_racks') ? previousDashboardStats?.soldRackSerialNumbers : (soldRacks || []).map((rack: any) => normalizeRackSerial(rack.serial_number || rack.serialNumber)).filter(Boolean),
         soldBatterySerialNumbers: detailFailures.some(item => item.request === 'sold_batteries' || item.request === 'rack_pack_status') ? previousDashboardStats?.soldBatterySerialNumbers : (soldBatteries || [])
           .filter((battery: any) => !soldRackBatteryIds.has(String(battery.id || '')))
