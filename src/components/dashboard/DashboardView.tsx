@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { jsPDF } from 'jspdf';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import {
@@ -31,6 +32,7 @@ export const DashboardView: React.FC = () => {
   const [hiddenProductionSeries, setHiddenProductionSeries] = useState<string[]>([]);
   const [hoveredProduction, setHoveredProduction] = useState<{ name: string; value: number; date: string } | null>(null);
   const [selectedProductionMonth, setSelectedProductionMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const productionChartRef = useRef<HTMLDivElement>(null);
   const requestVersion = useRef(0);
 
   const loadStats = async () => {
@@ -251,6 +253,36 @@ export const DashboardView: React.FC = () => {
     ['kwh', '#FF6D00', 'kWh'],
   ] as const;
   const groupedMax = Math.max(1, ...groupedProduction.map((row: any) => Math.max(...productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key]) => Number(row[key]) || 0))));
+  const exportProductionPdf = async () => {
+    if (!productionChartRef.current) return;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 2800; canvas.height = 1440;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas is unavailable');
+      context.scale(2, 2);
+      context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = '#0f172a'; context.font = '700 28px Arial'; context.fillText(`Production · ${selectedProductionMonth}`, 48, 48);
+      const left = 72; const top = 90; const chartWidth = 1260; const chartHeight = 500;
+      context.strokeStyle = '#e2e8f0'; context.lineWidth = 1; context.fillStyle = '#64748b'; context.font = '12px Arial';
+      for (let line = 0; line <= 4; line += 1) { const y = top + chartHeight - (line / 4) * chartHeight; context.beginPath(); context.moveTo(left, y); context.lineTo(left + chartWidth, y); context.stroke(); context.fillText(String(Math.round(groupedMax * line / 4)), 24, y + 4); }
+      const activeSeries = productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key));
+      const slot = chartWidth / Math.max(1, groupedProduction.length); const barWidth = Math.max(3, Math.min(24, slot / Math.max(1, activeSeries.length + 2)));
+      groupedProduction.forEach((row: any, index: number) => { const groupWidth = activeSeries.length * barWidth; const groupStart = left + index * slot + (slot - groupWidth) / 2; activeSeries.forEach(([key, color], seriesIndex) => { const value = Number(row[key]) || 0; const height = (value / groupedMax) * chartHeight; context.fillStyle = color; context.fillRect(groupStart + seriesIndex * barWidth, top + chartHeight - height, barWidth - 2, height); }); context.fillStyle = '#64748b'; context.font = '11px Arial'; context.textAlign = 'center'; context.fillText(String(row.label).slice(5), left + index * slot + slot / 2, top + chartHeight + 22); });
+      context.textAlign = 'left'; let legendX = left; const legendY = top + chartHeight + 58; context.font = '12px Arial'; activeSeries.forEach(([key, color, name]) => { context.fillStyle = color; context.fillRect(legendX, legendY - 10, 12, 12); context.fillStyle = '#475569'; context.fillText(name, legendX + 18, legendY); legendX += context.measureText(name).width + 46; });
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const margin = 10;
+      const width = 297 - margin * 2;
+      const height = Math.min((canvas.height * width) / canvas.width, 190);
+      doc.setFontSize(16);
+      doc.text(`Production · ${selectedProductionMonth}`, margin, 12);
+      doc.addImage(canvas.toDataURL('image/png'), 'PNG', margin, 18, width, height);
+      doc.save(`power2go-production-${selectedProductionMonth}.pdf`);
+    } catch (error) {
+      console.error('Production PDF export failed:', error);
+      window.alert('Unable to export the production graph. Please try again.');
+    }
+  };
 
   const deleteBattery = async (battery: any) => {
     if (!window.confirm(`Delete battery ${battery.serialNumber}? Its reserved cells and controllers will return to inventory.`)) return;
@@ -341,8 +373,8 @@ export const DashboardView: React.FC = () => {
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5">
-          <Panel title="Production" action={<label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>Month</span><input aria-label="Production month" type="month" value={selectedProductionMonth} onChange={event => setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label>}>
-            <div className="mt-6 border-b border-slate-100 px-1 pb-3">
+          <Panel title="Production" action={<div className="flex items-center gap-2"><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>Month</span><input aria-label="Production month" type="month" value={selectedProductionMonth} onChange={event => setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
+            <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
               <div className="mb-4 flex flex-wrap gap-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-semibold transition ${hiddenProductionSeries.includes(key) ? 'bg-slate-100 text-slate-400 line-through' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}><i className="h-2 w-2 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
               {groupedProduction.length === 0 ? <div className="grid h-56 place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="w-full overflow-visible">
                 <div className="w-full">
