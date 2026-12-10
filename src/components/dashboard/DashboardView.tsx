@@ -269,6 +269,7 @@ export const DashboardView: React.FC = () => {
     <div className="dashboard-view flex-1 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1500px] space-y-5">
         {loadError && <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><span>Dashboard refresh failed. Existing values are still shown. {loadError}</span><button type="button" onClick={() => void loadStats()} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry</button></div>}
+        {false && <>
         {/* Studio Control Room Header */}
         <section className="dashboard-hero relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-5 shadow-sm sm:px-7 sm:py-6">
           <div className="dashboard-grid absolute inset-0 opacity-10" />
@@ -319,7 +320,7 @@ export const DashboardView: React.FC = () => {
             <HeroMetric label="Packs released" value={Number(inventory.finishedBatteries || 0).toLocaleString()} accent="text-slate-900" />
             <HeroMetric label="Open batches" value={Number(stats.orders?.inProcess || 0).toLocaleString()} accent="text-slate-900" />
           </div>
-        </section>
+        </section></>}
 
         {/* Quick Studio Navigation */}
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 stagger-children">
@@ -382,7 +383,7 @@ export const DashboardView: React.FC = () => {
             </div>
           </Panel>
 
-          <Panel
+          {false && <Panel
             eyebrow="Inventory composition"
             title="Where the cells are"
             action={<PanelIcon icon={<Boxes className="h-5 w-5" />} />}
@@ -419,7 +420,7 @@ export const DashboardView: React.FC = () => {
             <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
               <div className="h-full rounded-full bg-emerald-500 transition-all duration-500" style={{ width: `${Math.min(100, available / totalCells * 100)}%` }} />
             </div>
-          </Panel>
+          </Panel>}
         </section>
 
         {/* Pack Mix, Rack Inventory, Quality, Controllers, Routing */}
