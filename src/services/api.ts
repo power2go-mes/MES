@@ -1479,6 +1479,16 @@ export const api = {
           kwh: batteriesForDay.reduce((total: number, battery: any) => total + Number(battery.product_templates?.capacity_kwh || 0), 0),
         };
       });
+      const moduleHourlyCounts = new Map<string, { total: number; welded: number }>();
+      const batteryHourlyCounts = new Map<string, { total: number; kwh: number }>();
+      (liveModules || []).forEach((module: any) => { const value = new Date(module.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = moduleHourlyCounts.get(key) || { total: 0, welded: 0 }; current.total += 1; if (module.welding_result_json?.status) current.welded += 1; moduleHourlyCounts.set(key, current); });
+      (liveBatteries || []).forEach((battery: any) => { const value = new Date(battery.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = batteryHourlyCounts.get(key) || { total: 0, kwh: 0 }; current.total += 1; current.kwh += Number(battery.product_templates?.capacity_kwh || 0); batteryHourlyCounts.set(key, current); });
+      const productionHourlyTrend = Array.from({ length: 366 * 24 }, (_, index) => {
+        const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - 365 + Math.floor(index / 24)); date.setHours(index % 24);
+        const label = date.toISOString().slice(0, 10); const hour = date.getHours();
+        const modulesForHour = moduleHourlyCounts.get(`${label}:${hour}`) || { total: 0, welded: 0 }; const batteriesForHour = batteryHourlyCounts.get(`${label}:${hour}`) || { total: 0, kwh: 0 };
+        return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, packEnteredSoftware: batteriesForHour.total, kwh: batteriesForHour.kwh };
+      });
       const isAvailableController = (controller: any, linkedIds: Set<string>, id: string) => (
         String(controller.status || '').toUpperCase() === 'AVAILABLE'
         && !controller.reserved_for_battery_id
@@ -1625,6 +1635,7 @@ export const api = {
           : (Array.isArray(data?.batteryPackTrend) ? data.batteryPackTrend : []),
         moduleTypeTrend: detailFailures.some(item => item.request === 'modules') ? previousDashboardStats?.moduleTypeTrend : moduleTypeTrend,
         dailyProductionTrend: detailFailures.some(item => item.request === 'modules' || item.request === 'batteries') ? previousDashboardStats?.dailyProductionTrend : dailyProductionTrend,
+        productionHourlyTrend: detailFailures.some(item => item.request === 'modules' || item.request === 'batteries') ? previousDashboardStats?.productionHourlyTrend : productionHourlyTrend,
         soldRackSerialNumbers: detailFailures.some(item => item.request === 'sold_racks') ? previousDashboardStats?.soldRackSerialNumbers : (soldRacks || []).map((rack: any) => normalizeRackSerial(rack.serial_number || rack.serialNumber)).filter(Boolean),
         soldBatterySerialNumbers: detailFailures.some(item => item.request === 'sold_batteries' || item.request === 'rack_pack_status') ? previousDashboardStats?.soldBatterySerialNumbers : (soldBatteries || [])
           .filter((battery: any) => !soldRackBatteryIds.has(String(battery.id || '')))
