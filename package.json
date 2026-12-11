@@ -3,7 +3,7 @@
   "engines": {
     "node": "24.x"
   },
-  "version": "2.1.60",
+  "version": "2.1.61",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
