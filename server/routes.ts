@@ -969,7 +969,7 @@ apiRouter.get('/supplier-imports', (req, res) => {
 });
 
 // Issuance & Return Endpoints
-apiRouter.post('/inventory/issue', asyncHandler(async (req, res) => {
+apiRouter.post('/inventory/issue', requirePermission('MANAGE_INVENTORY'), asyncHandler(async (req, res) => {
   const { entityType, entityId, serialNumber, person, department, issuedBy, notes } = req.body;
   if (!entityType || !entityId) {
     return res.status(400).json({ error: 'entityType and entityId are required.' });
@@ -993,10 +993,12 @@ apiRouter.post('/inventory/issue', asyncHandler(async (req, res) => {
   if (!client) return res.status(503).json({ error: 'Supabase service client is not configured' });
 
   const now = new Date().toISOString();
+  const actor = db.users.find(user => user.id === req.userId);
+  const actorName = actor?.name || actor?.username || 'Operator';
   const updatePayload = {
     issued_to_person: String(person).trim(),
     issued_to_department: department && String(department).trim() ? String(department).trim() : null,
-    issued_by: issuedBy && String(issuedBy).trim() ? String(issuedBy).trim() : 'Operator',
+    issued_by: actorName,
     issued_at: now,
   };
 
@@ -1004,7 +1006,7 @@ apiRouter.post('/inventory/issue', asyncHandler(async (req, res) => {
   if (updateError) return res.status(502).json({ error: updateError.message });
 
   const deptLabel = updatePayload.issued_to_department ? ` (${updatePayload.issued_to_department})` : '';
-  await client.from('audit_logs').insert({
+  const { error: auditError } = await client.from('audit_logs').insert({
     id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
     entity_type: String(entityType).toUpperCase(),
     entity_id: entityId,
@@ -1013,12 +1015,13 @@ apiRouter.post('/inventory/issue', asyncHandler(async (req, res) => {
     result: 'SUCCESS',
     after_state: updatePayload,
     details: notes || null,
-  }).then(r => { if (r.error) console.warn('Audit log write error:', r.error); });
+  });
+  if (auditError) return res.status(502).json({ error: `Inventory was updated, but the audit record failed: ${auditError.message}` });
 
   return res.json({ success: true, ...updatePayload });
 }));
 
-apiRouter.post('/inventory/return', asyncHandler(async (req, res) => {
+apiRouter.post('/inventory/return', requirePermission('MANAGE_INVENTORY'), asyncHandler(async (req, res) => {
   const { entityType, entityId, serialNumber, returnedBy } = req.body;
   if (!entityType || !entityId) {
     return res.status(400).json({ error: 'entityType and entityId are required.' });
@@ -1048,8 +1051,9 @@ apiRouter.post('/inventory/return', asyncHandler(async (req, res) => {
   const { error: updateError } = await client.from(table).update(updatePayload).eq('id', entityId);
   if (updateError) return res.status(502).json({ error: updateError.message });
 
-  const actor = returnedBy || 'SYSTEM';
-  await client.from('audit_logs').insert({
+  const actorProfile = db.users.find(user => user.id === req.userId);
+  const actor = actorProfile?.name || actorProfile?.username || 'Operator';
+  const { error: auditError } = await client.from('audit_logs').insert({
     id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
     entity_type: String(entityType).toUpperCase(),
     entity_id: entityId,
@@ -1058,12 +1062,13 @@ apiRouter.post('/inventory/return', asyncHandler(async (req, res) => {
     result: 'SUCCESS',
     after_state: updatePayload,
     details: `Returned at ${new Date().toISOString()}`,
-  }).then(r => { if (r.error) console.warn('Audit log write error:', r.error); });
+  });
+  if (auditError) return res.status(502).json({ error: `Inventory was updated, but the audit record failed: ${auditError.message}` });
 
   return res.json({ success: true });
 }));
 
-apiRouter.get('/inventory/issued', asyncHandler(async (req, res) => {
+apiRouter.get('/inventory/issued', requirePermission('READ_MES'), asyncHandler(async (req, res) => {
   const client = getServiceClient();
   if (!client) return res.status(503).json({ error: 'Supabase service client is not configured' });
 

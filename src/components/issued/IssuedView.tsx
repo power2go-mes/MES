@@ -32,6 +32,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { downloadHandoverSlipPdf } from '../../lib/handoverSlipExport';
+import { RetryState } from '../common/RetryState';
 
 interface IssuedItem {
   id: string;
@@ -92,10 +93,11 @@ const TYPE_CONFIG: Record<
 };
 
 export const IssuedView: React.FC = () => {
-  const { setActiveView, setQuickSearchQuery, refreshKey, triggerRefresh, addNotification } = useApp();
+  const { setActiveView, setQuickSearchQuery, refreshKey, triggerRefresh, addNotification, confirmAction } = useApp();
 
   const [items, setItems] = useState<IssuedItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -122,16 +124,19 @@ export const IssuedView: React.FC = () => {
 
   const loadIssuedData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await api.getIssuedItems();
       setItems(data as IssuedItem[]);
     } catch (err: any) {
       console.error('Failed to load issued items', err);
-      addNotification('error', 'Load Failed', err.message || 'Could not load issued items.');
+      setLoadError(err.message || 'Could not load issued items.');
     } finally {
       setLoading(false);
     }
   };
+
+  if (loadError && !items.length) return <RetryState title="Issued items unavailable" message={loadError} onRetry={loadIssuedData} />;
 
   const handleScanToIssue = async (scannedCode: string) => {
     const code = scannedCode.trim();
@@ -177,7 +182,7 @@ export const IssuedView: React.FC = () => {
   };
 
   const handleReturnItem = async (item: IssuedItem) => {
-    if (!window.confirm(`Return ${item.entityType} ${item.serialNumber} back to stock?`)) return;
+    if (!await confirmAction('Return to stock?', `Return ${item.entityType} ${item.serialNumber} back to stock?`, 'Return')) return;
     try {
       await api.returnEntity({
         entityType: item.entityType,

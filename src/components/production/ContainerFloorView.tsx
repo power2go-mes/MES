@@ -26,7 +26,7 @@ interface TransferLogEntry {
 }
 
 export const ContainerFloorView: React.FC = () => {
-  const { addNotification, setActiveView } = useApp();
+  const { addNotification, setActiveView, confirmAction } = useApp();
   const [pallet, setPallet] = useState('');
   const [box, setBox] = useState('');
   const [barcodes, setBarcodes] = useState('');
@@ -141,8 +141,10 @@ export const ContainerFloorView: React.FC = () => {
         throw new Error(`${latestPallet.totalCellCount - latestPallet.inStockCellCount} pallet cell(s) are not in IN_STOCK. Resolve their status before moving the pallet.`);
       }
 
-      const confirmed = window.confirm(
+      const confirmed = await confirmAction(
+        'Move pallet to floor stock?',
         `Move the entire pallet ${latestPallet.palletNumber} (${latestPallet.totalCellCount} cells across all boxes) to FLOOR_STOCK?\n\nThis will not move only the scanned cell or box.`,
+        'Move',
       );
       if (!confirmed) return;
 

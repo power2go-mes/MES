@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { normalizeBatterySerial } from '../../lib/batteryNaming';
 import { normalizeRackSerial } from '../../lib/rackNaming';
@@ -8,7 +9,8 @@ import { PackageCheck, Pencil, RefreshCw, ScanLine, Trash2 } from 'lucide-react'
 import { ScannerModal } from '../common/ScannerModal';
 
 export const WarehouseView: React.FC = () => {
-  const { refreshKey, addNotification, triggerRefresh } = useApp();
+  const { refreshKey, addNotification, triggerRefresh, confirmAction } = useApp();
+  const { hasPermission } = useAuth();
   const [batteries, setBatteries] = useState<BatteryUnit[]>([]);
   const [racks, setRacks] = useState<RackUnit[]>([]);
   const [modules, setModules] = useState<ModuleItem[]>([]);
@@ -69,6 +71,10 @@ export const WarehouseView: React.FC = () => {
   useEffect(() => { void load(); }, [refreshKey]);
 
   const receiveIdentifiers = async (identifiers: string[]): Promise<boolean> => {
+    if (!hasPermission('warehouse.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to receive warehouse inventory.');
+      return false;
+    }
     const values = Array.from(new Set(identifiers.map(value => value.trim()).filter(Boolean)));
     if (values.length === 0 || !location.trim()) return false;
     setSaving(true);
@@ -109,6 +115,10 @@ export const WarehouseView: React.FC = () => {
 
   const saveWarehouseLocationEdit = async () => {
     if (!editingItem) return;
+    if (!hasPermission('warehouse.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to update warehouse locations.');
+      return;
+    }
     setSaving(true);
     try {
       await api.updateWarehouseEntityLocation(editingItem.entityType, editingItem.entityId, editingLocation);
@@ -123,7 +133,11 @@ export const WarehouseView: React.FC = () => {
   };
 
   const removeFromWarehouse = async (entityType: 'MODULE' | 'BATTERY' | 'RACK', entityId: string, label: string) => {
-    if (!window.confirm(`Remove ${label} from warehouse stock?`)) return;
+    if (!hasPermission('warehouse.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to remove warehouse inventory.');
+      return;
+    }
+    if (!await confirmAction('Remove from warehouse?', `Remove ${label} from warehouse stock?`, 'Remove')) return;
     setSaving(true);
     try {
       await api.removeWarehouseEntity(entityType, entityId);

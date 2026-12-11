@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { isAdministrator } from '../../lib/roleChecks';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { Role, User } from '../../types';
@@ -100,10 +101,10 @@ const CUSTOM_PERMISSION_GROUPS = [
 
 export const SecurityView: React.FC = () => {
   const { currentUser, isAuthenticated, hasPermission } = useAuth();
-  const { addNotification } = useApp();
+  const { addNotification, confirmAction } = useApp();
 
   const currentProfile = currentUser;
-  const canManageUsers = hasPermission('security.view') || currentUser?.roleId === 'role-admin' || currentUser?.role === 'admin';
+  const canManageUsers = hasPermission('security.view') || isAdministrator(currentUser);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'users' | 'roles'>('users');
@@ -184,7 +185,7 @@ export const SecurityView: React.FC = () => {
   };
 
   const handleDeleteUser = async (u: User) => {
-    if (!window.confirm(`Delete user ${u.username}?`)) return;
+    if (!await confirmAction('Delete user?', `Delete user ${u.username}?`, 'Delete')) return;
     try {
       await api.deleteUser(u.id, currentUser?.id);
       addNotification('success', 'User deleted', `${u.username} was removed.`);
@@ -238,7 +239,7 @@ export const SecurityView: React.FC = () => {
   };
 
   const handleDeleteRole = async (r: Role) => {
-    if (!window.confirm(`Delete role ${r.name}?`)) return;
+    if (!await confirmAction('Delete role?', `Delete role ${r.name}?`, 'Delete')) return;
     try {
       await api.deleteRole(r.id, currentUser?.id);
       addNotification('success', 'Role deleted', `${r.name} was removed.`);

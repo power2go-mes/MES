@@ -93,7 +93,9 @@ begin
     select coalesce(max((substring(serial_number from '([0-9]+)$'))::integer), 0) + 1
       into v_next_number
       from public.racks
-     where serial_number ~ ('^P2G-(CAB|RACK)-' || replace(v_power_label, '.', '[.]') || 'KWH-' || to_char(current_date, 'DDMM') || '-[0-9]{4}$');
+     -- The date is part of the display prefix only; the numeric suffix is a
+     -- continuous sequence for each capacity across all production dates.
+     where serial_number ~ ('^P2G-(CAB|RACK)-' || replace(v_power_label, '.', '[.]') || 'KWH-[0-9]{4}-[0-9]{4}$');
 
     v_serial := v_serial_prefix || '-' || lpad(v_next_number::text, 4, '0');
 

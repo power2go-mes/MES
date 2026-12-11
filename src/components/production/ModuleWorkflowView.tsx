@@ -38,6 +38,7 @@ export const ModuleWorkflowView: React.FC = () => {
   const [manualBarcodes, setManualBarcodes] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const floorCellsRequestRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [qrModule, setQrModule] = useState<any | null>(null);
   const [draftModule, setDraftModule] = useState<any | null>(null);
@@ -70,10 +71,12 @@ export const ModuleWorkflowView: React.FC = () => {
   };
 
   const loadFloorCells = async (additionalCells: CellItem[] = [], page = 0) => {
+    const requestId = ++floorCellsRequestRef.current;
     setLoading(true);
     try {
       const pageSize = 50;
       const stockCells = await api.getCells({ lifecycleStatus: 'FLOOR_STOCK', search: floorSearch || undefined, limit: pageSize, offset: page * pageSize });
+      if (requestId !== floorCellsRequestRef.current) return;
       setFloorCells(current => {
         const cellsById = new Map<string, CellItem>();
         [...(page > 0 ? current : []), ...stockCells, ...additionalCells].forEach(cell => {
@@ -84,9 +87,10 @@ export const ModuleWorkflowView: React.FC = () => {
       setFloorPage(page);
       setHasMoreFloorCells(stockCells.length === pageSize);
     } catch (error: any) {
+      if (requestId !== floorCellsRequestRef.current) return;
       addNotification('error', 'Floor Stock Unavailable', error.message || 'Could not load floor-stock cells.');
     } finally {
-      setLoading(false);
+      if (requestId === floorCellsRequestRef.current) setLoading(false);
     }
   };
 
@@ -106,6 +110,7 @@ export const ModuleWorkflowView: React.FC = () => {
         const inferredModuleType = module.moduleType === '12S' || moduleCells.length === 12 ? '12S' : '8S';
         setModuleType(inferredModuleType);
         await loadFloorCells(moduleCells);
+        if (cancelled) return;
         setSelectedCellIds(moduleCells.map(cell => cell.id));
         setDraftModule(module);
         setWeldingStatus(module.weldingResult?.status === 'FAILED' ? 'FAILED' : 'PASSED');

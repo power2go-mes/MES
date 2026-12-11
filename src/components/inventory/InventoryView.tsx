@@ -16,6 +16,7 @@ import { BatteryReportModal } from '../common/BatteryReportModal';
 import { RackInspectionModal } from '../common/RackInspectionModal';
 import { RackFatReportModal } from '../common/RackFatReportModal';
 import { CopyToClipboardButton } from '../common/CopyToClipboardButton';
+import { RetryState } from '../common/RetryState';
 import {
   Boxes,
   Layers,
@@ -79,9 +80,14 @@ async function fetchAllInventoryPages<T>(fetchPage: (limit: number, offset: numb
 }
 
 export const InventoryView: React.FC = () => {
-  const { setActiveView, setActiveModuleId, setActiveBatteryId, setBatteryBuilderEditRequested, setRackAssemblyEditId, setQuickSearchQuery, refreshKey, addNotification, triggerRefresh, inventoryTab, setInventoryTab } = useApp();
+  const { setActiveView, setActiveModuleId, setActiveBatteryId, setBatteryBuilderEditRequested, setRackAssemblyEditId, setQuickSearchQuery, refreshKey, addNotification, triggerRefresh, inventoryTab, setInventoryTab, confirmAction, promptAction } = useApp();
   const { hasPermission } = useAuth();
   const canManageInventory = hasPermission('MANAGE_INVENTORY');
+  const requireInventoryMutation = (message: string) => {
+    if (canManageInventory) return true;
+    addNotification('error', 'Permission denied', message);
+    return false;
+  };
   const activeTab = inventoryTab;
   const setActiveTab = setInventoryTab;
   const [search, setSearch] = useState('');
@@ -93,6 +99,7 @@ export const InventoryView: React.FC = () => {
   const [cellCountsError, setCellCountsError] = useState(false);
   const [cellCountsLoading, setCellCountsLoading] = useState(false);
   const cellCountsRequestIdRef = useRef(0);
+  const inventoryRequestIdRef = useRef(0);
   const cellCountsRefreshKeyRef = useRef(refreshKey);
   const [dashboardStats, setDashboardStats] = useState<any>(null);
   const [inventoryPage, setInventoryPage] = useState(0);
@@ -178,6 +185,7 @@ export const InventoryView: React.FC = () => {
   };
 
   const saveRackEdit = async () => {
+    if (!requireInventoryMutation('You do not have permission to edit rack serials.')) return;
     if (!rackEditTarget || !/^\d{4}$/.test(rackEditSuffix)) {
       addNotification('error', 'Invalid Serial', 'Rack serial suffix must contain exactly 4 digits.');
       return;
@@ -249,6 +257,8 @@ export const InventoryView: React.FC = () => {
   };
 
   const loadInventory = async (page = 0) => {
+    const requestId = ++inventoryRequestIdRef.current;
+    const isCurrentRequest = () => requestId === inventoryRequestIdRef.current;
     const append = page > 0;
     const pageSize = INVENTORY_PAGE_SIZE;
     const cachedStatusIds = statusFilter && !search ? getCachedStatusIds(activeTab, statusFilter) : undefined;
@@ -292,6 +302,7 @@ export const InventoryView: React.FC = () => {
         }
         const warehouseStatusesPromise = statusFilter && page === 0 ? api.getWarehouseCellStatuses() : Promise.resolve(warehouseCellStatuses);
         const [res, warehouseStatuses] = await Promise.all([cellsPromise, warehouseStatusesPromise]);
+        if (!isCurrentRequest()) return false;
         if (statusFilter && !search) {
           const cache = cachedStatusRows || { pages: new Map<number, CellItem[]>() };
           if (hasCachedStatusIds) cache.pages.set(page, res);
@@ -317,6 +328,7 @@ export const InventoryView: React.FC = () => {
           : statusFilter
             ? await fetchAllInventoryPages((limit, offset) => api.getBmsUnits({ limit, offset, search }))
           : await api.getBmsUnits({ limit: pageSize, offset: page * pageSize, search });
+        if (!isCurrentRequest()) return false;
         setBmsUnits(previous => append ? [...previous, ...res] : res);
         moreAvailable = hasCachedStatusIds ? (page + 1) * pageSize < cachedStatusIds.length : !statusFilter && res.length === pageSize;
         setHasMoreInventory(moreAvailable);
@@ -327,6 +339,7 @@ export const InventoryView: React.FC = () => {
           : statusFilter
             ? await fetchAllInventoryPages((limit, offset) => api.getBmuUnits({ limit, offset, search }))
           : await api.getBmuUnits({ limit: pageSize, offset: page * pageSize, search });
+        if (!isCurrentRequest()) return false;
         setBmuUnits(previous => append ? [...previous, ...res] : res);
         moreAvailable = hasCachedStatusIds ? (page + 1) * pageSize < cachedStatusIds.length : !statusFilter && res.length === pageSize;
         setHasMoreInventory(moreAvailable);
@@ -337,6 +350,7 @@ export const InventoryView: React.FC = () => {
           : statusFilter
             ? await fetchAllInventoryPages((limit, offset) => api.getModules({ limit, offset, search, includeCells: false }))
           : await api.getModules({ limit: pageSize, offset: page * pageSize, search, includeCells: false });
+        if (!isCurrentRequest()) return false;
         setModules(previous => append ? [...previous, ...res] : res);
         moreAvailable = hasCachedStatusIds ? (page + 1) * pageSize < cachedStatusIds.length : !statusFilter && res.length === pageSize;
         setHasMoreInventory(moreAvailable);
@@ -351,6 +365,7 @@ export const InventoryView: React.FC = () => {
           api.getRacks({ summaryOnly: true }),
           page === 0 ? api.getWarehouseEntityStatuses() : Promise.resolve(warehouseEntityStatuses),
         ]);
+        if (!isCurrentRequest()) return false;
         setBatteries(previous => append ? [...previous, ...res] : res);
         setRacks(rackRows);
         setWarehouseEntityStatuses(warehouseStatuses);
@@ -366,6 +381,7 @@ export const InventoryView: React.FC = () => {
             : api.getRacks({ limit: pageSize, offset: page * pageSize, search, summaryOnly: true }),
           page === 0 ? api.getWarehouseEntityStatuses() : Promise.resolve(warehouseEntityStatuses),
         ]);
+        if (!isCurrentRequest()) return false;
         setRacks(previous => append ? [...previous, ...res] : res);
         setWarehouseEntityStatuses(warehouseStatuses);
         moreAvailable = hasCachedStatusIds ? (page + 1) * pageSize < cachedStatusIds.length : !statusFilter && res.length === pageSize;
@@ -374,11 +390,12 @@ export const InventoryView: React.FC = () => {
       }
       return moreAvailable;
     } catch (err) {
+      if (!isCurrentRequest()) return false;
       console.error('Failed to load inventory', err);
       addNotification('error', 'Inventory Load Failed', err instanceof Error ? err.message : 'Could not load inventory data.');
       return false;
     } finally {
-      setLoading(false);
+      if (isCurrentRequest()) setLoading(false);
     }
   };
 
@@ -461,12 +478,13 @@ export const InventoryView: React.FC = () => {
   };
 
   const editCellBatterySerial = async (cell: CellItem) => {
+    if (!requireInventoryMutation('You do not have permission to edit battery serials.')) return;
     const batteryId = cell.reservedForBatteryId;
     const currentSerial = cell.assignedBatterySerial;
     if (!batteryId || !currentSerial) return;
 
     const capacityToken = batterySerialCapacityToken(currentSerial);
-    const nextSerial = window.prompt(`Battery serial number (must contain ${capacityToken})`, currentSerial);
+    const nextSerial = await promptAction(`Battery serial number (must contain ${capacityToken})`, 'Enter the new battery serial number.', currentSerial, 'Save');
     if (nextSerial === null) return;
 
     const normalizedSerial = nextSerial.trim().toUpperCase();
@@ -517,6 +535,7 @@ export const InventoryView: React.FC = () => {
 
   const handleIngestBmu = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireInventoryMutation('You do not have permission to receive BMU inventory.')) return;
     setIngestingBmu(true);
     try {
       const serialNumbers = normalizeSerialList(bmuSerials);
@@ -539,6 +558,7 @@ export const InventoryView: React.FC = () => {
 
   const handleIngestBms = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireInventoryMutation('You do not have permission to receive BMS inventory.')) return;
     setIngestingBms(true);
     try {
       const serialNumbers = normalizeSerialList(bmsSerials);
@@ -845,11 +865,12 @@ export const InventoryView: React.FC = () => {
   const activeTabSelectedCount = selectedIds[activeTab]?.length ?? 0;
 
   const handleDeleteSelected = async () => {
+    if (!requireInventoryMutation('You do not have permission to delete inventory.')) return;
     const ids = selectedIds[activeTab] ?? [];
     if (ids.length === 0) return;
 
     const itemLabel = activeTab.slice(0, -1).toLowerCase();
-    if (!window.confirm(`Delete ${ids.length} selected ${itemLabel}${ids.length > 1 ? 's' : ''}?`)) return;
+    if (!await confirmAction('Delete inventory items?', `Delete ${ids.length} selected ${itemLabel}${ids.length > 1 ? 's' : ''}?`, 'Delete')) return;
 
     try {
       if (activeTab === 'CELLS') {
@@ -1093,15 +1114,7 @@ export const InventoryView: React.FC = () => {
                 All Cells ({allCellsCount ?? (cellCountsError ? 'Unavailable' : '…')})
               </button>
               {cellCountsError && (
-                <button
-                  type="button"
-                  onClick={() => void loadCellCounts()}
-                  disabled={cellCountsLoading}
-                  className="px-3 py-1.5 text-amber-700 hover:text-amber-900 disabled:opacity-60"
-                  title="Cell totals could not be loaded. Retry."
-                >
-                  {cellCountsLoading ? 'Refreshing…' : 'Count unavailable · Retry'}
-                </button>
+                <RetryState compact title="Cell totals unavailable" message="The inventory count could not be loaded." onRetry={loadCellCounts} />
               )}
               {cellStatuses.map((status) => {
                 const labelMapping: Record<string, string> = {
@@ -1373,7 +1386,7 @@ export const InventoryView: React.FC = () => {
                         </button>
                         <button
                           onClick={async () => {
-                            const serialNumber = window.prompt('BMS serial number', b.serialNumber);
+                            const serialNumber = await promptAction('BMS serial number', 'Enter the BMS serial number.', b.serialNumber, 'Save');
                             if (serialNumber === null) return;
                             const nextSerialNumber = serialNumber.trim();
                             if (!nextSerialNumber) {
@@ -1395,7 +1408,7 @@ export const InventoryView: React.FC = () => {
                         </button>
                         <button
                           onClick={async () => {
-                            if (!window.confirm(`Delete BMS ${b.serialNumber}?`)) return;
+                            if (!await confirmAction('Delete BMS?', `Delete BMS ${b.serialNumber}?`, 'Delete')) return;
                             try { await api.deleteBms(b.id); triggerRefresh(); }
                             catch (err: any) { addNotification('error', 'Delete Failed', err.message); }
                           }}
@@ -1487,7 +1500,7 @@ export const InventoryView: React.FC = () => {
                         <button onClick={() => { setQrData({ title: `BMU Controller QR: ${b.serialNumber}`, qrPayload: `${b.serialNumber}|${b.manufacturer || 'N/A'}`, serial: b.serialNumber, itemType: 'BMU', metadata: { MANUFACTURER: b.manufacturer || 'N/A', ASSIGNED_BATTERY: assignedBatterySerial, STATUS: formatEntityStatus(getBmuDisplayStatus(b)) } }); setQrModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Print QR"><QrCode className="w-4 h-4" /></button>
                         <button onClick={() => { setQuickSearchQuery(b.serialNumber); setActiveView('traceability'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="View Full Genealogy"><Eye className="w-4 h-4" /></button>
                         <button onClick={async () => {
-                          const serialNumber = window.prompt('BMU serial number', b.serialNumber);
+                          const serialNumber = await promptAction('BMU serial number', 'Enter the BMU serial number.', b.serialNumber, 'Save');
                           if (serialNumber === null) return;
                           const nextSerialNumber = serialNumber.trim();
                           if (!nextSerialNumber) {
@@ -1501,7 +1514,7 @@ export const InventoryView: React.FC = () => {
                             addNotification('success', 'BMU Updated', 'The new serial number is now visible on linked battery and rack traceability.');
                           } catch (err: any) { addNotification('error', 'Update Failed', err.message); }
                         }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Edit BMU serial number"><Pencil className="w-4 h-4" /></button>
-                        <button onClick={async () => { if (!window.confirm(`Delete BMU ${b.serialNumber}?`)) return; try { await api.deleteBmu(b.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete BMU"><Trash2 className="w-4 h-4" /></button>
+                        <button onClick={async () => { if (!await confirmAction('Delete BMU?', `Delete BMU ${b.serialNumber}?`, 'Delete')) return; try { await api.deleteBmu(b.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete BMU"><Trash2 className="w-4 h-4" /></button>
                       </td>
                     </tr>
                   );
@@ -1547,7 +1560,7 @@ export const InventoryView: React.FC = () => {
                 {displayedModules.map(m => {
                   const editModuleSerial = async () => {
                     const currentSuffix = String(m.serialNumber).match(/-(\d{5})$/)?.[1] || '';
-                    const nextSuffix = window.prompt(`Enter the last 5 digits for ${m.serialNumber}:`, currentSuffix)?.trim() || '';
+                    const nextSuffix = (await promptAction('Module serial suffix', `Enter the last 5 digits for ${m.serialNumber}:`, currentSuffix, 'Save'))?.trim() || '';
                     if (!nextSuffix) return;
                     if (!/^\d{5}$/.test(nextSuffix)) {
                       addNotification('error', 'Invalid Serial', 'Module serial suffix must contain exactly 5 digits.');
@@ -1650,7 +1663,7 @@ export const InventoryView: React.FC = () => {
                         </button>
                         <button
                           onClick={async () => {
-                            if (!window.confirm(`Delete module ${m.serialNumber}?`)) return;
+                            if (!await confirmAction('Delete module?', `Delete module ${m.serialNumber}?`, 'Delete')) return;
                             try { await api.deleteModule(m.id); triggerRefresh(); }
                             catch (err: any) { addNotification('error', 'Delete Failed', err.message); }
                           }}
@@ -1709,7 +1722,7 @@ export const InventoryView: React.FC = () => {
                   const editBatterySerial = async () => {
                     const currentSerial = b.serialNumber;
                     const capacityToken = batterySerialCapacityToken(b.packTemplateCode || currentSerial);
-                    const nextSerial = window.prompt(`Battery serial number (must contain ${capacityToken})`, currentSerial);
+                    const nextSerial = await promptAction(`Battery serial number (must contain ${capacityToken})`, 'Enter the new battery serial number.', currentSerial, 'Save');
                     if (nextSerial === null) return;
                     const normalizedSerial = nextSerial.trim().toUpperCase();
                     if (!normalizedSerial) {
@@ -1846,7 +1859,7 @@ export const InventoryView: React.FC = () => {
                       </button>
                       <button
                         onClick={async () => {
-                          if (!window.confirm(`Delete battery ${b.serialNumber}? Its cells will return to available inventory, while linked modules, BMS/BMU records, and battery data will be permanently removed.`)) return;
+                          if (!await confirmAction('Delete battery?', `Delete battery ${b.serialNumber}? Its cells will return to available inventory, while linked modules, BMS/BMU records, and battery data will be permanently removed.`, 'Delete')) return;
                           try { await api.deleteBattery(b.id); triggerRefresh(); }
                           catch (err: any) { addNotification('error', 'Delete Failed', err.message); }
                         }}
@@ -1982,7 +1995,7 @@ export const InventoryView: React.FC = () => {
                         <button onClick={() => { setQrData({ title: `Rack QR: ${displaySerial}`, qrPayload: rack.qrCode || rack.qr_code || `${serial}|RACK:${rack.id}`, serial: displaySerial, itemType: 'RACK', metadata: { TEMPLATE: displayTemplate, LOCATION: rack.location || '-', STATUS: status } }); setQrModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Print QR"><QrCode className="w-4 h-4" /></button>
                         <button onClick={() => { setRackEditTarget(rack); setRackEditSuffix(String(serial).match(/-(\d{4})$/)?.[1] || ''); }} className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="Edit rack serial"><Pencil className="w-4 h-4" /></button>
                         <button disabled={!canEditRackPacks} onClick={() => { setRackAssemblyEditId(rack.id); setActiveView('rack-assembly'); }} className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30" title={!canEditRackPacks ? 'Return this issued rack before editing its packs' : 'Edit rack packs'}><Pencil className="w-4 h-4" /></button>
-                        <button onClick={async () => { if (!window.confirm(`Delete rack ${displaySerial}? Its connected packs will be returned to inventory.`)) return; try { await api.deleteRack(rack.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete rack"><Trash2 className="w-4 h-4" /></button>
+                        <button onClick={async () => { if (!await confirmAction('Delete rack?', `Delete rack ${displaySerial}? Its connected packs will be returned to inventory.`, 'Delete')) return; try { await api.deleteRack(rack.id); triggerRefresh(); } catch (err: any) { addNotification('error', 'Delete Failed', err.message); } }} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Delete rack"><Trash2 className="w-4 h-4" /></button>
                       </td>
                     </tr>
                   );

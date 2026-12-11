@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import { AuditLog } from '../../types';
 import {
   FileText,
@@ -14,11 +15,12 @@ import {
 } from 'lucide-react';
 
 export const AuditTrailView: React.FC = () => {
-  const { refreshKey } = useApp();
+  const { refreshKey, addNotification } = useApp();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadAuditLogs();
@@ -26,15 +28,20 @@ export const AuditTrailView: React.FC = () => {
 
   const loadAuditLogs = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.getAuditLogs({ limit: 10000 });
       setLogs(res);
     } catch (err) {
-      console.error('Failed to load audit logs', err);
+      const message = err instanceof Error ? err.message : 'Failed to load audit logs.';
+      setLoadError(message);
+      addNotification('error', 'Audit trail unavailable', message);
     } finally {
       setLoading(false);
     }
   };
+
+  if (loadError) return <RetryState title="Audit trail unavailable" message={loadError} onRetry={loadAuditLogs} />;
 
   const filteredLogs = logs.filter(log => {
     const matchesSearch =

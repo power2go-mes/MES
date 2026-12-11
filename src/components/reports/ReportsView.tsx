@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import {
   BarChart3,
   AlertTriangle,
@@ -17,6 +18,7 @@ export const ReportsView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [warehouseCells, setWarehouseCells] = useState({ KARACHI_WAREHOUSE: 0, LAHORE_WAREHOUSE: 0 });
+  const [warehouseError, setWarehouseError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,11 +30,12 @@ export const ReportsView: React.FC = () => {
           setLoadError(null);
         }
         void api.getWarehouseCellStatuses().then(warehouseStatuses => {
+          if (!cancelled) setWarehouseError(null);
           if (!cancelled) setWarehouseCells({
             KARACHI_WAREHOUSE: Object.values(warehouseStatuses).filter(status => status === 'KARACHI_WAREHOUSE').length,
             LAHORE_WAREHOUSE: Object.values(warehouseStatuses).filter(status => status === 'LAHORE_WAREHOUSE').length,
           });
-        }).catch(error => console.error('Failed to load warehouse report counts', error));
+        }).catch(error => { if (!cancelled) setWarehouseError(error?.message || 'Warehouse counts unavailable.'); });
       } catch (err: any) {
         if (!cancelled) setLoadError(err?.message || 'Unable to load report analytics.');
       } finally {
@@ -62,7 +65,7 @@ export const ReportsView: React.FC = () => {
       void api.getWarehouseCellStatuses().then(warehouseStatuses => setWarehouseCells({
         KARACHI_WAREHOUSE: Object.values(warehouseStatuses).filter(status => status === 'KARACHI_WAREHOUSE').length,
         LAHORE_WAREHOUSE: Object.values(warehouseStatuses).filter(status => status === 'LAHORE_WAREHOUSE').length,
-      })).catch(error => console.error('Failed to load warehouse report counts', error));
+      })).catch(error => setWarehouseError(error?.message || 'Warehouse counts unavailable.'));
     } catch (err: any) {
       setLoadError(err?.message || 'Unable to load report analytics.');
     } finally {
@@ -109,22 +112,14 @@ export const ReportsView: React.FC = () => {
   }
 
   if (loadError) {
-    return (
-      <div className="flex-1 p-8 flex items-center justify-center">
-        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-          <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-slate-700" />
-          <h2 className="text-base font-black text-slate-900">Reports unavailable</h2>
-          <p className="mt-2 text-xs text-slate-500">{loadError}</p>
-          <button type="button" onClick={() => void loadStats()} className="mt-5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500">Retry</button>
-        </div>
-      </div>
-    );
+    return <RetryState title="Reports unavailable" message={loadError} onRetry={loadStats} />;
   }
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#f4f5f7] p-4 sm:p-6">
       <div className="mx-auto max-w-[1440px] space-y-5">
         <div className="relative overflow-hidden rounded-2xl bg-slate-900 px-5 py-5 text-white shadow-sm sm:px-7 sm:py-6">
+          {warehouseError && <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><span>Warehouse counts are unavailable: {warehouseError}.</span><button type="button" onClick={() => void loadStats()} className="rounded-lg bg-amber-700 px-3 py-1.5 font-bold text-white">Retry</button></div>}
           <div className="absolute right-0 top-0 h-full w-1/3 bg-emerald-500/10 [clip-path:polygon(35%_0,100%_0,100%_100%,0_100%)]" />
           <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-4">

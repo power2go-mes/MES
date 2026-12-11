@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import { ProductTemplate } from '../../types';
 import {
   Sliders,
@@ -17,12 +18,13 @@ import {
 } from 'lucide-react';
 
 export const ProductConfiguratorView: React.FC = () => {
-  const { addNotification, triggerRefresh, refreshKey } = useApp();
+  const { addNotification, triggerRefresh, refreshKey, confirmAction } = useApp();
   const { currentUser, hasPermission } = useAuth();
 
   const [products, setProducts] = useState<ProductTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('Power2Go 10.0 kWh LFP Standard');
@@ -46,18 +48,27 @@ export const ProductConfiguratorView: React.FC = () => {
 
   const loadProducts = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.getProducts();
       setProducts(res);
     } catch (err) {
-      console.error('Failed to load products', err);
+      const message = err instanceof Error ? err.message : 'Could not load product templates.';
+      setLoadError(message);
+      addNotification('error', 'Product data unavailable', message);
     } finally {
       setLoading(false);
     }
   };
 
+  if (loadError) return <RetryState title="Product data unavailable" message={loadError} onRetry={loadProducts} />;
+
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('products.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to create product templates.');
+      return;
+    }
     try {
       const newProduct = await api.createProduct({
         name,
@@ -99,7 +110,11 @@ export const ProductConfiguratorView: React.FC = () => {
   };
 
   const handleDeleteProduct = async (id: string, prodName: string) => {
-    if (!confirm(`Are you sure you want to remove product template "${prodName}"?`)) return;
+    if (!hasPermission('products.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to delete product templates.');
+      return;
+    }
+    if (!await confirmAction('Remove product template?', `Are you sure you want to remove product template "${prodName}"?`, 'Remove')) return;
     try {
       await api.deleteProduct(id);
       addNotification('success', 'Template Removed', `Successfully deleted ${prodName}`);

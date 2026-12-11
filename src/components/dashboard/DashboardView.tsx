@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import {
   Activity, AlertTriangle, ArrowUpRight, Boxes, ChevronRight, PackageCheck,
   Cpu, Factory, Layers, Pencil, RefreshCw, ShieldCheck, Trash2,
-  Zap,
+  Sparkles, Zap,
 } from 'lucide-react';
 
 const pipeline = [
@@ -15,7 +16,7 @@ const pipeline = [
 ] as const;
 
 export const DashboardView: React.FC = () => {
-  const { setActiveView, setActiveBatteryId, refreshKey } = useApp();
+  const { setActiveView, setActiveBatteryId, refreshKey, confirmAction, addNotification } = useApp();
   const [stats, setStats] = useState<any | null>(null);
   const [fastSummary, setFastSummary] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,10 +80,7 @@ export const DashboardView: React.FC = () => {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [refreshKey]);
 
-  if (loadError && !stats) return <div className="flex-1 grid place-items-center p-8"><div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-    <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-slate-700" /><h2 className="text-base font-black text-slate-900">Dashboard unavailable</h2>
-    <p className="mt-2 text-xs text-slate-500">{loadError}</p><button type="button" onClick={() => void loadStats()} className="mt-5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white">Retry</button>
-  </div></div>;
+  if (loadError && !stats) return <RetryState title="Dashboard unavailable" message={loadError} onRetry={loadStats} />;
 
   if (!stats && fastSummary) {
     const summaryCellBuckets = Array.isArray(fastSummary.cellBuckets) ? fastSummary.cellBuckets : [];
@@ -106,6 +104,7 @@ export const DashboardView: React.FC = () => {
   if (!stats) return <div className="flex-1 grid place-items-center p-8"><div className="text-center"><p className="mt-3 text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Loading line telemetry</p></div></div>;
 
   const inventory = stats.inventory || {};
+  const dataQuality = stats.dataQuality;
   const quality = stats.quality || {};
   const controller = stats.controllerInventory || {};
   const totalCells = Math.max(1, Number(inventory.totalCells || 0));
@@ -294,12 +293,12 @@ export const DashboardView: React.FC = () => {
       doc.save(`power2go-production-${selectedProductionMonth}.pdf`);
     } catch (error) {
       console.error('Production PDF export failed:', error);
-      window.alert('Unable to export the production graph. Please try again.');
+      addNotification('error', 'Export failed', 'Unable to export the production graph. Please try again.');
     }
   };
 
   const deleteBattery = async (battery: any) => {
-    if (!window.confirm(`Delete battery ${battery.serialNumber}? Its reserved cells and controllers will return to inventory.`)) return;
+    if (!await confirmAction('Delete battery?', `Delete ${battery.serialNumber}? Its reserved cells and controllers will return to inventory.`, 'Delete')) return;
     try { await api.deleteBattery(battery.id); await loadStats(); }
     catch (error: any) { setLoadError(error?.message || 'Unable to delete battery.'); }
   };
@@ -307,87 +306,13 @@ export const DashboardView: React.FC = () => {
   return (
     <div className="dashboard-view flex-1 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1500px] space-y-5">
+        {dataQuality?.status === 'partial' && <div role="status" className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><div className="text-xs"><p className="font-black">Some dashboard data is unavailable</p><p className="mt-1">{dataQuality.failedSections.join(', ')} could not be refreshed. Previous values may be stale.</p></div></div>}
         {loadError && <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><span>Dashboard refresh failed. Existing values are still shown. {loadError}</span><button type="button" onClick={() => void loadStats()} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry</button></div>}
-        {false && <>
-        {/* Studio Control Room Header */}
-        <section className="dashboard-hero relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-5 shadow-sm sm:px-7 sm:py-6">
-          <div className="dashboard-grid absolute inset-0 opacity-10" />
-          <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-            <div className="flex items-start gap-4 max-w-2xl">
-              <div className="hidden sm:flex p-3 bg-emerald-50 rounded-2xl border border-emerald-200 text-emerald-700 shrink-0 mt-0.5">
-                <Activity className="h-6 w-6" />
-              </div>
-              <div>
-                <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] font-black uppercase tracking-[0.16em]">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-700">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    Line 01 Online
-                  </span>
-                  <span className="text-slate-400">Power2Go MES · Control Room</span>
-                </div>
-                <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
-                  Good morning, Administrator.
-                </h1>
-                <p className="mt-1.5 max-w-xl text-xs leading-5 text-slate-500">
-                  Real-time manufacturing telemetry across Floor Stock, Module Assembly, Battery Packs, and Rack Systems.
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void loadStats()}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:border-emerald-500 hover:bg-slate-50 transition-colors shadow-2xs"
-              >
-                <RefreshCw className={`h-4 w-4 text-emerald-600 ${loading ? 'animate-spin' : ''}`} />
-                {loading ? 'Refreshing' : 'Refresh'}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setActiveBatteryId(null); setActiveView('production-flow'); }}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors shadow-xs"
-              >
-                <Sparkles className="h-4 w-4" />
-                Start a Batch
-              </button>
-            </div>
-          </div>
 
-          <div className="relative mt-6 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4 stagger-children">
-            <HeroMetric label="Line state" value="RUNNING" accent="text-emerald-700" />
-            <HeroMetric label="Cells tracked" value={Number(inventory.totalCells || 0).toLocaleString()} accent="text-slate-900" />
-            <HeroMetric label="Packs released" value={Number(inventory.finishedBatteries || 0).toLocaleString()} accent="text-slate-900" />
-            <HeroMetric label="Open batches" value={Number(stats.orders?.inProcess || 0).toLocaleString()} accent="text-slate-900" />
-          </div>
-        </section></>}
-
-        {false && <Panel
-          eyebrow="Production report"
-          title={`Production Report - ${new Date().getFullYear()}`}
-          action={<div className="flex flex-wrap items-center gap-2">
-            {(['day', 'month', 'custom'] as const).map(period => <button key={period} type="button" onClick={() => setProductionPeriod(period)} className={`rounded-lg px-3 py-1.5 text-[10px] font-black capitalize ${productionPeriod === period ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>{period === 'day' ? 'Day' : period === 'month' ? 'Month' : 'Custom'}</button>)}
-            {productionPeriod === 'custom' && <><input type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-[10px]" /><span className="text-[10px] text-slate-400">to</span><input type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-[10px]" /></>}
-          </div>}
-        >
-          <div className="mt-5 grid grid-cols-3 gap-3 text-center">
-            {[['Total production', productionChart.reduce((sum, row) => sum + row.lv + row.hv, 0)], ['LV production', productionChart.reduce((sum, row) => sum + row.lv, 0)], ['HV production', productionChart.reduce((sum, row) => sum + row.hv, 0)]].map(([label, value]) => <div key={String(label)}><p className="text-[9px] font-black uppercase text-slate-400">{label}</p><p className="mt-1 text-lg font-black text-slate-900">{Number(value).toFixed(1)} kWh</p></div>)}
-          </div>
-          <div className="mt-6 h-64 border-b border-l border-slate-200 px-3 pb-5 pt-3">
-            {productionChart.length === 0 ? <div className="grid h-full place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="flex h-full items-end gap-2">
-              {productionChart.map(row => { const total = row.lv + row.hv; const height = Math.max(3, (total / productionMax) * 100); const lvHeight = total ? (row.lv / total) * height : 0; return <div key={row.label} className="flex h-full flex-1 flex-col items-center justify-end"><div className="flex w-full max-w-12 flex-col justify-end" style={{ height: `${height}%` }}><div className="bg-amber-400" style={{ height: `${height - lvHeight}%` }} title={`HV: ${row.hv.toFixed(1)} kWh`} /><div className="bg-blue-600" style={{ height: `${lvHeight}%` }} title={`LV: ${row.lv.toFixed(1)} kWh`} /></div><span className="mt-2 text-[9px] text-slate-500">{row.label}</span></div>; })}
-            </div>}
-          </div>
-          <div className="mt-3 flex gap-4 text-[10px] font-bold text-slate-500"><span><i className="mr-1 inline-block h-2 w-2 bg-blue-600" />LV</span><span><i className="mr-1 inline-block h-2 w-2 bg-amber-400" />HV</span></div>
-          <div className="mt-8 border-t border-slate-100 pt-5">
-            <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Module production</p><p className="text-sm font-black text-slate-800">Daily module output</p></div><label className="flex items-center gap-2 text-[10px] font-bold text-slate-500">Daily target <input type="number" min="0" step="1" value={moduleDailyTarget} onChange={event => { const value = Math.max(0, Number(event.target.value) || 0); setModuleDailyTarget(value); window.localStorage.setItem('p2g_module_daily_target_v2', String(value)); }} className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs text-slate-800" /> modules</label></div>
-            <div className="relative mt-4 h-44 border-b border-l border-slate-200 px-2 pb-5 pt-2"><div className="pointer-events-none absolute inset-x-2 border-t-2 border-dotted border-emerald-500" style={{ bottom: `${Math.min(100, (moduleDailyTarget / moduleChartMax) * 100)}%` }} /><div className="flex h-full items-end gap-1.5">{moduleChart.length === 0 ? <div className="grid h-full w-full place-items-center text-xs text-slate-400">No module data for this period</div> : moduleChart.map(row => <div key={row.label} className="group relative flex h-full flex-1 items-end"><div className="w-full rounded-t bg-slate-700 transition-colors group-hover:bg-emerald-600" style={{ height: `${Math.max(2, (row.value / moduleChartMax) * 100)}%` }}><span className="pointer-events-none absolute bottom-full left-1/2 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded bg-slate-900 px-2 py-1 text-[10px] font-bold text-white group-hover:block">{row.label}: {row.value} modules</span></div></div>)}</div></div>
-            <div className="mt-2 flex items-center justify-between text-[9px] text-slate-400"><span>{moduleChart[0]?.label || ''}</span><span className="font-bold text-emerald-600">Daily target: {moduleDailyTarget}</span><span>{moduleChart[moduleChart.length - 1]?.label || ''}</span></div>
-          </div>
-        </Panel>}
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5">
-          <Panel title="Production" action={<div className="flex flex-wrap items-center justify-end gap-2"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
+          <Panel eyebrow="Production" title="Production" action={<div className="flex flex-wrap items-center justify-end gap-2"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
             <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
               <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-2 text-xs font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
               {chartProduction.length === 0 ? <div className="grid h-56 place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="w-full overflow-visible">
@@ -403,44 +328,6 @@ export const DashboardView: React.FC = () => {
             </div>
           </Panel>
 
-          {false && <Panel
-            eyebrow="Inventory composition"
-            title="Where the cells are"
-            action={<PanelIcon icon={<Boxes className="h-5 w-5" />} />}
-          >
-            <div className="mt-5 flex items-center gap-6">
-              <div className="relative grid h-40 w-40 shrink-0 place-items-center rounded-full shadow-inner" style={{ background: `conic-gradient(${donut})` }}>
-                <div className="grid h-28 w-28 place-items-center rounded-full bg-white text-center shadow-sm">
-                  <strong className="text-2xl font-black text-slate-900">{totalCells.toLocaleString()}</strong>
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">tracked cells</span>
-                </div>
-              </div>
-              <div className="min-w-0 flex-1 space-y-2.5">
-                {statusRows.map(row => (
-                  <div key={row.label} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="flex min-w-0 items-center gap-2 font-semibold text-slate-600">
-                      <i className="h-2 w-2 shrink-0 rounded-full" style={{ background: row.color }} />
-                      <span className="truncate">{row.label}</span>
-                    </span>
-                    <b className="font-mono text-slate-900">{row.value.toLocaleString()}</b>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="mt-5 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4">
-              <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-emerald-700">Available now</p>
-                <p className="mt-1 text-lg font-black text-emerald-900">{available.toLocaleString()}</p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-500">Utilized / placed</p>
-                <p className="mt-1 text-lg font-black text-slate-900">{Math.max(0, totalCells - available).toLocaleString()}</p>
-              </div>
-            </div>
-            <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
-              <div className="h-full rounded-full bg-emerald-500 transition-all duration-500" style={{ width: `${Math.min(100, available / totalCells * 100)}%` }} />
-            </div>
-          </Panel>}
         </section>
 
         {/* Pack Mix, Rack Inventory, Quality, Controllers, Routing */}

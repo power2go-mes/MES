@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { Logo } from './Logo';
+import { isAdministrator, isExecutiveOrInventoryManager } from '../../lib/roleChecks';
 import {
   LayoutDashboard,
   Layers,
@@ -38,8 +39,8 @@ type SidebarProps = {
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const { activeView, setActiveView, setActiveBatteryId, setBatteryBuilderEditRequested, inventoryTab, setInventoryTab, notifications } = useApp();
   const { currentUser, profile, logout, hasPermission } = useAuth();
-  const canManageUsers = hasPermission('security.view') || currentUser?.roleId === 'role-admin' || currentUser?.role === 'admin';
-  const isCeo = currentUser?.roleId === 'role-ceo' || currentUser?.role === 'ceo' || currentUser?.roleId === 'role-inventory-manager' || currentUser?.role === 'inventory-manager';
+  const canManageUsers = hasPermission('security.view') || isAdministrator(currentUser);
+  const isCeo = isExecutiveOrInventoryManager(currentUser);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -159,7 +160,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 {(hasPermission('inventory_modules.view') || isCeo) && <button onClick={() => handleInventoryClick('MODULES')} className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${isInventoryActive('MODULES') ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" /><span>Module Inventory</span></button>}
                 {(hasPermission('inventory_batteries.view') || isCeo) && <button onClick={() => handleInventoryClick('BATTERIES')} className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${isInventoryActive('BATTERIES') ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><PackageCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" /><span>Battery Inventory</span></button>}
                 {(hasPermission('inventory_racks.view') || isCeo) && <button onClick={() => handleInventoryClick('RACKS')} className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${isInventoryActive('RACKS') ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><PackageCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" /><span>Rack Inventory</span></button>}
-                <button
+                {(hasPermission('inventory_batteries.view') || hasPermission('inventory_racks.view') || hasPermission('warehouse.view') || isCeo) && <button
                   onClick={() => setActiveView('issued')}
                   className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${
                     activeView === 'issued'
@@ -169,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 >
                   <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span>Issued Hardware</span>
-                </button>
+                </button>}
                 {hasPermission('warehouse.view') && <button onClick={() => setActiveView('warehouse')} className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${activeView === 'warehouse' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><PackageCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" /><span>Warehouse</span></button>}
                 {hasPermission('sold.view') && <button onClick={() => setActiveView('sold')} className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs transition-all ${activeView === 'sold' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><PackageCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" /><span>Sold</span></button>}
               </div>}

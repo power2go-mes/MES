@@ -43,6 +43,8 @@ export const BatteryPackWorkflowView: React.FC = () => {
     addNotification,
     refreshKey,
     triggerRefresh,
+    confirmAction,
+    promptAction,
   } = useApp();
   const { currentUser } = useAuth();
 
@@ -63,6 +65,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
   const navigateAfterReleaseQrRef = useRef(false);
   const creatingBatteryRef = useRef(false);
   const packScansInFlightRef = useRef(new Set<string>());
+  const batteryLoadRequestRef = useRef(0);
   const packEntryPromptShownRef = useRef(false);
 
   // Form values for Pack IR and Final Testing
@@ -205,9 +208,11 @@ export const BatteryPackWorkflowView: React.FC = () => {
   }, [activeBatteryId, batteryBuilderEditRequested, refreshKey]);
 
   const loadBattery = async (id: string) => {
+    const requestId = ++batteryLoadRequestRef.current;
     setLoading(true);
     try {
       const res = await api.getBattery(id);
+      if (requestId !== batteryLoadRequestRef.current) return;
       const rawBattery = res.battery as BatteryUnit & { step_results_json?: any; final_qc_result_json?: any };
       const stepResults = rawBattery.stepResults ?? rawBattery.step_results_json ?? {};
       const finalQcResult = rawBattery.finalQcResult
@@ -250,6 +255,13 @@ export const BatteryPackWorkflowView: React.FC = () => {
         setPackIrMohm(totalCellIr.toFixed(2));
       }
     } catch (err: any) {
+      if (requestId !== batteryLoadRequestRef.current) return;
+      setBattery(null);
+      setProduct(null);
+      setBuilderOpen(false);
+      setBuilderEditMode(false);
+      setScannedControllerType(null);
+      setScannedModuleIds([]);
       addNotification("error", "Failed to load battery", err.message);
     } finally {
       setLoading(false);
@@ -482,10 +494,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
   const handleEditBatterySerial = async () => {
     if (!battery) return;
     const capacityToken = batterySerialCapacityToken(product?.capacityKwh ?? battery.serialNumber);
-    const nextSerial = window.prompt(
-      `Battery serial number (must contain ${capacityToken})`,
-      battery.serialNumber,
-    );
+    const nextSerial = await promptAction(`Battery serial number (must contain ${capacityToken})`, 'Enter the new battery serial number.', battery.serialNumber, 'Save');
     if (nextSerial === null) return;
     const normalizedSerial = nextSerial.trim().toUpperCase();
     if (!normalizedSerial) {
@@ -496,9 +505,10 @@ export const BatteryPackWorkflowView: React.FC = () => {
       );
       return;
     }
+    const normalizedCapacityToken = String(capacityToken);
     const hasValidCapacityToken =
-      normalizedSerial.includes(capacityToken) ||
-      ((capacityToken === "7.5KWH" || capacityToken === "8KWH") &&
+      normalizedSerial.includes(normalizedCapacityToken) ||
+      ((normalizedCapacityToken === "7.5KWH" || normalizedCapacityToken === "8KWH") &&
         (normalizedSerial.includes("7.5KWH") || normalizedSerial.includes("8KWH")));
     if (!hasValidCapacityToken) {
       addNotification(
@@ -635,14 +645,16 @@ export const BatteryPackWorkflowView: React.FC = () => {
                   <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
                   Switch Pack
                 </button>
-                {battery.status !== "RELEASED" && battery.status !== "FINISHED" && (
+                {String(battery.status) !== "RELEASED" && battery.status !== "FINISHED" && (
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={async () => {
                       if (
-                        !window.confirm(
+                        !await confirmAction(
+                          'Cancel pack?',
                           `Cancel pack ${normalizeBatterySerial(battery.serialNumber || battery.id)}? All assigned BMS/BMU and modules will be returned to inventory.`,
+                          'Cancel pack',
                         )
                       ) {
                         return;

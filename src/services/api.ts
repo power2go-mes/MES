@@ -19,8 +19,8 @@ import {
   AuditLog as AuditLogType,
 } from '../types';
 
-import { buildCompletedBatteryReleasePlan, createBulkBatteryInitialization, dedupeModuleCellAssignments, type BulkBatteryRow } from './bulkBatteryInitializer';
 import { supabase as rawSupabase } from '../lib/supabaseBrowser';
+import { requireClientPermission } from '../lib/clientPermissionGuard';
 import { legacyBatterySerialLookup, normalizeBatteryName, normalizeBatterySerial } from '../lib/batteryNaming';
 import { legacyRackSerialLookup, normalizeRackSerial } from '../lib/rackNaming';
 import { buildCellInventoryBuckets, cellInventoryStatuses, cellInventoryStatusLabel, getCellInventoryStatus } from '../lib/cellInventoryStatus';
@@ -1550,6 +1550,12 @@ export const api = {
       if (detailFailures.some(item => ['bms_units', 'bmu_units'].includes(item.request))) unavailableSections.add('Controllers');
       if (detailFailures.some(item => ['sold_batteries', 'sold_racks', 'sold_cells', 'module_cells', 'rack_pack_status'].includes(item.request))) unavailableSections.add('Sales');
       const result: any = {
+        dataQuality: {
+          status: detailFailures.length || warehouseFailure.length ? 'partial' : 'complete',
+          failedSections: Array.from(unavailableSections),
+          loadedAt: new Date().toISOString(),
+          staleSections: Array.from(unavailableSections).filter(section => Boolean(previousDashboardStats)),
+        },
         inventory: {
           ...(data?.inventory || {
             totalCells: 0, availableCells: 0, usedCells: 0, reservedCells: 0,
@@ -2032,520 +2038,6 @@ export const api = {
   },
 
   // Inventory
-  async bulkInitializeBatteryBatch(params: {
-    rows: BulkBatteryRow[];
-    productId?: string;
-    controllerType?: 'BMS' | 'BMU';
-    userId?: string;
-  }): Promise<any> {
-    const products = await this.getProducts();
-    const product = params.productId
-      ? products.find(candidate => candidate.id === params.productId)
-      : products.find(candidate => Number(candidate.capacityKwh ?? 0) >= 7 && Number(candidate.capacityKwh ?? 0) <= 8)
-      || products[0];
-
-    if (!product) {
-      throw new Error('No valid 7.5 kWh product template was found for bulk battery initialization.');
-    }
-
-    // Fetch all unallocated cells (no status restriction at DB level)
-    const [allCells, availableBms, availableBmUs, batteriesResult] = await Promise.all([
-      this.getCells({ limit: 10000 }),
-      this.getBmsUnits(),
-      this.getBmuUnits(),
-      supabase.from('batteries').select('id'),
-    ]);
-    if (batteriesResult.error) throw batteriesResult.error;
-    const activeBatteryIds = new Set((batteriesResult.data || []).map((battery: any) => battery.id));
-
-    // Filter at application level: accept all cells except those that are definitely unavailable
-    const filteredCells = allCells.filter(item => {
-      const status = String(item.status ?? '').toUpperCase();
-      const unavailableStatuses = ['QUARANTINED', 'REJECTED', 'MODULE_ASSIGNED'];
-      const reservedForBatteryId = item.reservedForBatteryId ?? (item as any).reserved_for_battery_id;
-      const reservedForOrderId = item.reservedForOrderId ?? (item as any).reserved_for_order_id;
-      const assignedToModuleId = item.assignedToModuleId ?? (item as any).assigned_to_module_id;
-      return !unavailableStatuses.includes(status)
-        && !reservedForBatteryId
-        && !reservedForOrderId
-        && !assignedToModuleId;
-    });
-
-    const filteredBmUs = availableBmUs.filter(item => {
-      const status = String(item.status ?? '').toUpperCase();
-      const unavailableStatuses = ['QUARANTINED', 'FAILED', 'ARCHIVED'];
-      const assignedToBatteryId = item.assignedToBatteryId ?? (item as any).reserved_for_battery_id;
-      return !unavailableStatuses.includes(status)
-        && (!assignedToBatteryId || !activeBatteryIds.has(assignedToBatteryId));
-    });
-    const filteredBms = availableBms.filter(item => {
-      const status = String(item.status ?? '').toUpperCase();
-      const unavailableStatuses = ['QUARANTINED', 'FAILED', 'ARCHIVED'];
-      const assignedToBatteryId = (item as any).reservedForBatteryId ?? (item as any).reserved_for_battery_id;
-      return !unavailableStatuses.includes(status)
-        && (!assignedToBatteryId || !activeBatteryIds.has(assignedToBatteryId));
-    });
-    const hasExplicitCellMaps = params.rows.some(row => Array.isArray(row.cellQrCodes) && row.cellQrCodes.length > 0);
-    const cellsForInitialization = hasExplicitCellMaps
-      ? filteredCells
-      : filteredCells.slice(0, product.totalCells * params.rows.length);
-
-    return createBulkBatteryInitialization({
-      rows: params.rows,
-      products,
-      productId: params.productId,
-      controllerType: params.controllerType,
-      availableBms: filteredBms.map(item => ({
-        id: item.id,
-        serialNumber: item.serialNumber,
-        status: item.status,
-        reservedForBatteryId: (item as any).reservedForBatteryId ?? (item as any).reserved_for_battery_id ?? null,
-      })),
-      availableBmUs: filteredBmUs.map(item => ({
-        id: item.id,
-        serialNumber: item.serialNumber,
-        status: item.status,
-        reservedForBatteryId: null,
-      })),
-      availableCells: cellsForInitialization.map(cell => ({
-        id: cell.id,
-        internalSerial: cell.internalSerial ?? (cell as any).internal_serial,
-        supplierBarcode: cell.supplierBarcode ?? (cell as any).supplier_barcode,
-        // BUG-11 fix: map qrCode so QR-code-based cell lookup works in resolveExplicitBatteryAssignments
-        qrCode: (cell as any).qrCode ?? (cell as any).qr_code ?? cell.supplierBarcode ?? (cell as any).supplier_barcode,
-        status: cell.status,
-        reservedForBatteryId: cell.reservedForBatteryId ?? (cell as any).reserved_for_battery_id ?? null,
-        reservedForOrderId: cell.reservedForOrderId ?? (cell as any).reserved_for_order_id ?? null,
-        assignedToModuleId: cell.assignedToModuleId ?? (cell as any).assigned_to_module_id ?? null,
-      })),
-      userId: params.userId,
-    });
-  },
-
-  async createBulkBatteryBatch(params: {
-    batchPlan: any;
-    userId?: string;
-  }): Promise<{ productionOrderId: string; batteryCount: number; cellsAllocated: number; status: string }> {
-    if (!params.batchPlan || !params.batchPlan.batteries || params.batchPlan.batteries.length === 0) {
-      throw new Error('Invalid batch plan: no batteries to create.');
-    }
-
-    // Keep production order identifiers unique for concurrent imports.
-    const productionOrderId = `PO-BULK-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    const timestampSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const now = new Date();
-    const dayMonth = `${String(now.getDate()).padStart(2, '0')}${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const insertInBatches = async (table: string, rows: any[], batchSize = 500) => {
-      for (let start = 0; start < rows.length; start += batchSize) {
-        const { error } = await supabase.from(table).insert(rows.slice(start, start + batchSize));
-        if (error) throw error;
-      }
-    };
-    let createdBatteryIds: string[] = [];
-
-    try {
-      const productTemplate = params.batchPlan.template;
-      const cellsPerModule = Math.max(1, Number(productTemplate?.cellsPerModule || productTemplate?.totalCells / Math.max(1, productTemplate?.numModules || 1)));
-      const batteryPower = Number(productTemplate?.capacityKwh || 5).toString().replace(/\.0+$/, '').replace(/^8$/, '7.5');
-      const serialPrefix = `P2G-BP-${batteryPower}KWH-${dayMonth}`;
-      const existingSerialRows: any[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data: serialPage, error: serialLookupError } = await supabase
-          .from('batteries')
-          .select('serial_number')
-          .like('serial_number', `P2G-BP-${batteryPower}KWH-%`)
-          .range(offset, offset + 999);
-        if (serialLookupError) throw new Error(`Failed to verify battery serials: ${serialLookupError.message}`);
-        existingSerialRows.push(...(serialPage || []));
-        if (!serialPage || serialPage.length < 1000) break;
-      }
-      const usedSerials = new Set(existingSerialRows.map((row: any) => String(row.serialNumber || row.serial_number || '').toUpperCase()).filter(Boolean));
-      const batchSerials = new Set<string>();
-      const plannedSerials = params.batchPlan.batteries.map((plan: any) => String(plan.batterySerial || '').trim().toUpperCase()).filter(Boolean);
-      const duplicatePlannedSerials = plannedSerials.filter((serial: string, index: number) => plannedSerials.indexOf(serial) !== index);
-      if (duplicatePlannedSerials.length > 0) {
-        throw new Error(`Duplicate battery serials in batch plan: ${Array.from(new Set(duplicatePlannedSerials)).join(', ')}`);
-      }
-      let nextSerialNumber = Math.max(0, ...Array.from(usedSerials)
-        .map(serial => Number(String(serial).match(/-(\d{4})$/)?.[1] || 0))) + 1;
-      const uniqueBatchSerial = () => {
-        let serial = `${serialPrefix}-${String(nextSerialNumber).padStart(4, '0')}`;
-        while (usedSerials.has(serial) || batchSerials.has(serial)) {
-          nextSerialNumber += 1;
-          serial = `${serialPrefix}-${String(nextSerialNumber).padStart(4, '0')}`;
-        }
-        nextSerialNumber += 1;
-        batchSerials.add(serial);
-        usedSerials.add(serial);
-        return serial;
-      };
-      const requestedBatchSerial = (value: unknown) => {
-        const requestedNumber = String(value || '').match(/-(\d+)$/)?.[1];
-        if (!requestedNumber) return uniqueBatchSerial();
-        const serial = `${serialPrefix}-${String(Number(requestedNumber)).padStart(4, '0')}`;
-        if (usedSerials.has(serial) || batchSerials.has(serial)) {
-          throw new Error(`Battery serial ${serial} is already used. Change the Battery number in the uploaded file.`);
-        }
-        nextSerialNumber += 1;
-        batchSerials.add(serial);
-        usedSerials.add(serial);
-        return serial;
-      };
-
-      const { data: orderData, error: orderError } = await supabase
-        .from('production_orders')
-        .insert({
-          id: productionOrderId,
-          order_number: productionOrderId,
-          product_id: productTemplate?.id,
-          target_quantity: params.batchPlan.batchSize,
-          quantity_in_process: params.batchPlan.batchSize,
-          status: 'IN_PROCESS',
-          created_at: now.toISOString(),
-          updated_at: now.toISOString(),
-        })
-        .select()
-        .single();
-
-      if (orderError) {
-        console.error('Production order creation failed:', orderError);
-        throw new Error(`Failed to create production order: ${orderError.message}`);
-      }
-
-      const batteryInserts = params.batchPlan.batteries.map((plan: any, idx: number) => {
-        const uniqueId = `bat-${timestampSuffix}-${String(idx + 1).padStart(6, '0')}`;
-        // BUG-05 fix: use the serial from the batch plan (came from the Excel file), not a newly generated one
-        const serial = requestedBatchSerial(plan.batterySerial);
-        return {
-          id: uniqueId,
-          serial_number: serial,
-          production_order_id: productionOrderId,
-          product_id: productTemplate?.id,
-          bms_id: plan.bms?.id || null,
-          bmu_id: plan.bmu?.id || null,
-          current_step: 'RELEASED',
-          status: 'RELEASED',
-          progress_percent: 100,
-          step_results_json: JSON.stringify({
-            bmuSerial: plan.bmu?.serialNumber,
-            bmsSerial: plan.bms?.serialNumber,
-            cellsAllocated: plan.cells.length,
-            originalSerial: plan.batterySerial,
-            uploadMode: 'AUTO_COMPLETED',
-            finalQc: 'PASSED',
-            releaseAt: now.toISOString(),
-          }),
-          created_at: now.toISOString(),
-          updated_at: now.toISOString(),
-        };
-      });
-
-      const batteriesData: any[] = [];
-      for (let start = 0; start < batteryInserts.length; start += 500) {
-        const { data, error } = await supabase
-          .from('batteries')
-          .insert(batteryInserts.slice(start, start + 500))
-          .select();
-        if (error) {
-          console.error('Batteries creation failed:', error);
-          throw new Error(`Failed to create batteries: ${error.message}`);
-        }
-        const insertedBatteries = data || [];
-        batteriesData.push(...insertedBatteries);
-        createdBatteryIds.push(...insertedBatteries.map((battery: any) => battery.id).filter(Boolean));
-      }
-
-
-      const moduleInserts: any[] = [];
-      const moduleCellInserts: any[] = [];
-      const moduleTestsInserts: any[] = [];
-      const modulePrefix = moduleSerialPrefix(now);
-      let moduleSequence = await getNextGlobalSequence('modules', 'P2G-MOD-', /-(\d+)$/);
-
-      params.batchPlan.batteries.forEach((plan: any, batteryIndex: number) => {
-        const battery = batteriesData?.[batteryIndex];
-        if (!battery) return;
-
-        console.log(
-          `Battery ${batteryIndex + 1} (${battery.serial_number}): Total cells in plan = ${plan.cells.length}, ` +
-          `Expected = ${productTemplate?.totalCells || 0}, Modules = ${productTemplate?.numModules || 0}, ` +
-          `CellsPerModule = ${cellsPerModule}`
-        );
-
-        for (let moduleIndex = 0; moduleIndex < (productTemplate?.numModules || 0); moduleIndex += 1) {
-          const start = moduleIndex * cellsPerModule;
-          const end = start + cellsPerModule;
-          const cellsSlice = plan.cells.slice(start, end);
-          const moduleCellIds = cellsSlice.map((cell: any) => cell.id);
-
-          // Check for problematic cells in the slice
-          const nullCellIndices: number[] = [];
-          const cellDetails: string[] = [];
-          for (let i = 0; i < cellsSlice.length; i++) {
-            const cell = cellsSlice[i];
-            if (!cell || !cell.id) {
-              nullCellIndices.push(i);
-              cellDetails.push(`[${i}]: NULL/UNDEFINED`);
-            } else {
-              cellDetails.push(`[${i}]: id=${cell.id} qr=${cell.supplierBarcode || cell.internalSerial || 'unknown'}`);
-            }
-          }
-
-          if (nullCellIndices.length > 0) {
-            console.error(
-              `⚠️  Battery ${battery.serial_number}, Module ${moduleIndex}: ` +
-              `Found ${nullCellIndices.length} null/undefined cells at indices ${nullCellIndices.join(', ')}. ` +
-              `Cells: ${cellDetails.join(' | ')}`
-            );
-          }
-
-          // BUG-01 fix: declare moduleId BEFORE the console.log that uses it (was TDZ crash)
-          const moduleId = `mod-${battery.id}-${moduleIndex}`;
-          console.log(
-            `Module ${moduleIndex} (${moduleId}): Slice[${start}:${end}] from ${plan.cells.length} = ${cellsSlice.length} cells. ` +
-            `IDs before dedup: [${moduleCellIds.join(', ')}]`
-          );
-          const moduleSerial = `${modulePrefix}-${String(moduleSequence).padStart(5, '0')}`;
-          moduleSequence += 1;
-
-          moduleInserts.push({
-            id: moduleId,
-            battery_id: battery.id,
-            production_order_id: productionOrderId,
-            module_index: moduleIndex,
-            serial_number: moduleSerial,
-            status: 'PASSED',
-            lifecycle_status: 'IN_PACK',
-            welding_result_json: {
-              status: 'PASSED',
-              weldedAt: now.toISOString(),
-              operatorId: params.userId || 'SYSTEM',
-              laserPowerWatts: 2800,
-              weldTimeMs: 4200,
-              pullForceKg: 18.5,
-            },
-            qc_result_json: {
-              status: 'PASSED',
-              physicalVisualOk: true,
-              voltageQcOk: true,
-              inspectedAt: now.toISOString(),
-              inspectorId: params.userId || 'SYSTEM',
-              notes: 'Auto-approved for uploaded batch',
-            },
-            matching_score: 100,
-            matching_metrics: {
-              avgCapacityAh: 0,
-              deltaCapacityAh: 0,
-              avgOcvV: 0,
-              deltaOcvV: 0,
-              avgIrMilliOhm: 0,
-              deltaIrMilliOhm: 0,
-            },
-            created_at: now.toISOString(),
-            updated_at: now.toISOString(),
-          });
-
-          const uniqueModuleCellIds = dedupeModuleCellAssignments<string>(moduleCellIds);
-          if (uniqueModuleCellIds.length !== cellsPerModule) {
-            throw new Error(
-              `Module ${moduleId} (Battery ${battery.serial_number}, Module ${moduleIndex}) ` +
-              `requires ${cellsPerModule} unique cells but received ${uniqueModuleCellIds.length}.`
-            );
-          } else {
-            console.log(
-              `✓ Module ${moduleId} (Battery ${battery.serial_number}, Module ${moduleIndex}): ${cellsPerModule} cells OK`
-            );
-          }
-          uniqueModuleCellIds.forEach((cellId: string, slotIndex: number) => {
-            moduleCellInserts.push({
-              module_id: moduleId,
-              cell_id: cellId,
-              cell_slot_index: slotIndex,
-              assigned_at: now.toISOString(),
-            });
-          });
-
-          moduleTestsInserts.push(
-            {
-              id: `mtest-${moduleId}-weld`,
-              module_id: moduleId,
-              test_type: 'WELDING_INSPECTION',
-              passed: true,
-              result_json: { status: 'PASSED', mode: 'AUTO', checkedAt: now.toISOString(), checkedBy: params.userId || 'SYSTEM' },
-              remarks: 'Auto-approved for uploaded batch',
-              tested_by: params.userId || 'SYSTEM',
-              tested_at: now.toISOString(),
-            },
-            {
-              id: `mtest-${moduleId}-qc`,
-              module_id: moduleId,
-              test_type: 'QC',
-              passed: true,
-              result_json: { status: 'PASSED', mode: 'AUTO', checkedAt: now.toISOString(), checkedBy: params.userId || 'SYSTEM' },
-              remarks: 'Auto-approved for uploaded batch',
-              tested_by: params.userId || 'SYSTEM',
-              tested_at: now.toISOString(),
-            }
-          );
-        }
-      });
-
-      if (moduleInserts.length > 0) {
-        try {
-          await insertInBatches('modules', moduleInserts);
-        } catch (error: any) {
-          console.error('Modules creation failed:', error);
-          throw new Error(`Failed to create modules: ${error.message}`);
-        }
-      }
-
-      if (moduleCellInserts.length > 0) {
-        console.log(
-          `📦 Inserting ${moduleCellInserts.length} module-cell assignments across ${moduleInserts.length} modules. ` +
-          `Expected: ${moduleInserts.length} modules × ${cellsPerModule} cells = ${moduleInserts.length * cellsPerModule}`
-        );
-        try {
-          await insertInBatches('module_cells', moduleCellInserts);
-        } catch (error: any) {
-          console.error('❌ Module cell assignment failed:', error);
-          console.error('First 5 inserts attempted:', moduleCellInserts.slice(0, 5));
-          throw new Error(`Failed to assign cells to modules: ${error.message}`);
-        }
-        console.log(
-          `✅ Successfully inserted ${moduleCellInserts.length} module-cell assignments`
-        );
-      }
-
-      if (moduleTestsInserts.length > 0) {
-        try {
-          await insertInBatches('module_tests', moduleTestsInserts);
-        } catch (error: any) {
-          console.error('Module testing failed:', error);
-          throw new Error(`Failed to record module tests: ${error.message}`);
-        }
-      }
-
-      // Keep each request small enough for PostgREST URLs when importing large batches.
-      const reservationBatchSize = 200;
-      for (let batteryIndex = 0; batteryIndex < params.batchPlan.batteries.length; batteryIndex += 1) {
-        const battery = batteriesData[batteryIndex];
-        const reservationIds = Array.from(new Set(params.batchPlan.batteries[batteryIndex].cells.map((cell: any) => cell.id).filter(Boolean)));
-        for (let start = 0; start < reservationIds.length; start += reservationBatchSize) {
-          const batchIds = reservationIds.slice(start, start + reservationBatchSize);
-          const { data: reservedRows, error: cellError } = await supabase
-            .from('cells')
-            .update({
-              reserved_for_order_id: productionOrderId,
-              reserved_for_battery_id: battery.id,
-              lifecycle_status: 'IN_PACK',
-              status: 'RESERVED',
-              updated_at: now.toISOString(),
-            })
-            .in('id', batchIds)
-            .is('reserved_for_order_id', null)
-            .is('reserved_for_battery_id', null)
-            .select('id');
-
-          if (cellError) {
-            throw new Error(`Failed to reserve cells for production order ${productionOrderId}: ${cellError.message}`);
-          }
-          if ((reservedRows || []).length !== batchIds.length) {
-            throw new Error(`Cell allocation conflict: ${batchIds.length - (reservedRows || []).length} cell(s) were allocated by another operation.`);
-          }
-        }
-      }
-
-      if (batteriesData && batteriesData.length > 0) {
-        const batteryTests = [];
-        const bmsAssignments: Array<{ id: string; reserved_for_battery_id: string; status: string; updated_at: string }> = [];
-        const bmuAssignments: Array<{ id: string; reserved_for_battery_id: string; status: string; updated_at: string }> = [];
-        for (let i = 0; i < Math.min(batteriesData.length, params.batchPlan.batteries.length); i++) {
-          const battery = batteriesData[i];
-          const plan = params.batchPlan.batteries[i];
-
-          if (plan.bms?.id) {
-            bmsAssignments.push({ id: plan.bms.id, reserved_for_battery_id: battery.id, status: 'ASSIGNED', updated_at: now.toISOString() });
-          }
-          if (plan.bmu?.id) {
-            bmuAssignments.push({ id: plan.bmu.id, reserved_for_battery_id: battery.id, status: 'ASSIGNED', updated_at: now.toISOString() });
-          }
-
-          batteryTests.push({
-            id: `btest-${battery.id}`,
-            battery_id: battery.id,
-            test_type: 'EOL',
-            passed: true,
-            result_json: {
-              status: 'PASSED',
-              mode: 'AUTO',
-              qcTesting: 'PASSED',
-              batterySerial: plan.batterySerial,
-              checkedAt: now.toISOString(),
-              checkedBy: params.userId || 'SYSTEM',
-            },
-            tested_by: params.userId || 'SYSTEM',
-            tested_at: now.toISOString(),
-          });
-        }
-        for (const assignment of [...bmsAssignments, ...bmuAssignments]) {
-          const { id, ...values } = assignment;
-          const table = bmsAssignments.some(item => item.id === id) ? 'bms_units' : 'bmu_units';
-          const { data: assignedRows, error } = await supabase.from(table)
-            .update(values)
-            .eq('id', id)
-            .eq('status', 'AVAILABLE')
-            .is('reserved_for_battery_id', null)
-            .select('id');
-          if (error) throw new Error(`Failed to assign controller '${id}': ${error.message}`);
-          if (!assignedRows?.length) throw new Error(`Controller '${id}' is no longer available.`);
-        }
-        if (batteryTests.length > 0) await insertInBatches('battery_tests', batteryTests);
-      }
-
-      const { error: orderCompletionError } = await supabase
-        .from('production_orders')
-        .update({
-          quantity_completed: params.batchPlan.batteries.length,
-          quantity_in_process: 0,
-          status: 'COMPLETED',
-          updated_at: now.toISOString(),
-        })
-        .eq('id', productionOrderId);
-      if (orderCompletionError) {
-        throw new Error(`Failed to complete production order: ${orderCompletionError.message}`);
-      }
-
-      return {
-        productionOrderId,
-        batteryCount: params.batchPlan.batchSize,
-        cellsAllocated: moduleCellInserts.length,
-        status: 'RELEASED',
-      };
-    } catch (err: any) {
-      console.error('Batch creation error:', err);
-      try {
-        if (createdBatteryIds.length > 0) {
-          await supabase.from('bms_units')
-            .update({ reserved_for_battery_id: null, status: 'AVAILABLE', updated_at: new Date().toISOString() })
-            .in('reserved_for_battery_id', createdBatteryIds);
-          await supabase.from('bmu_units')
-            .update({ reserved_for_battery_id: null, status: 'AVAILABLE', updated_at: new Date().toISOString() })
-            .in('reserved_for_battery_id', createdBatteryIds);
-        }
-        await supabase.from('cells')
-          .update({ reserved_for_order_id: null, reserved_for_battery_id: null, status: 'AVAILABLE', lifecycle_status: 'FLOOR_STOCK', updated_at: new Date().toISOString() })
-          .eq('reserved_for_order_id', productionOrderId);
-        if (createdBatteryIds.length > 0) {
-          await supabase.from('batteries').delete().in('id', createdBatteryIds);
-        }
-        await supabase.from('production_orders').delete().eq('id', productionOrderId);
-      } catch (rollbackError) {
-        console.error('Bulk creation rollback failed:', rollbackError);
-      }
-      throw err;
-    }
-  },
-
   async getCellCounts(forceRefresh = false): Promise<{ total: number; used: number; available: number; quarantined: number }> {
     const now = Date.now();
     if (!forceRefresh && cellCountsCache && cellCountsCache.expiresAt > now) return cellCountsCache.value;
@@ -2824,6 +2316,7 @@ export const api = {
   },
 
   async createStandaloneModule(moduleType: '8S' | '12S', cellBarcodes: string[]): Promise<any> {
+    requireClientPermission('cells.create');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const normalizedBarcodes = Array.from(new Set(cellBarcodes.map(value => value.trim()).filter(Boolean)));
     const { data, error } = await rawSupabase.rpc('create_standalone_module_transaction', {
@@ -2835,6 +2328,7 @@ export const api = {
   },
 
   async replaceModuleCells(moduleId: string, cellBarcodes: string[]): Promise<any> {
+    requireClientPermission('production.scan_component');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const normalizedBarcodes = Array.from(new Set(cellBarcodes.map(value => value.trim()).filter(Boolean)));
     const { data, error } = await rawSupabase.rpc('replace_module_cell_assignment_transaction', {
@@ -2846,6 +2340,7 @@ export const api = {
   },
 
   async completeStandaloneModule(moduleId: string, acknowledged: boolean, cells: Array<{ cellId: string; ocvV: number; irMilliOhm: number; grade: string; damageCondition: 'GOOD' | 'DAMAGED'; damageRemarks?: string }>): Promise<any> {
+    requireClientPermission('qc.perform');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('complete_standalone_module_transaction', {
       p_module_id: moduleId,
@@ -3236,6 +2731,7 @@ export const api = {
   },
 
   async deleteModule(id: string): Promise<void> {
+    requireClientPermission('MANAGE_INVENTORY');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data: links } = await supabase
       .from('module_cells')
@@ -3468,6 +2964,7 @@ export const api = {
   },
 
   async deleteBattery(id: string): Promise<void> {
+    requireClientPermission('MANAGE_INVENTORY');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { error: deletionError } = await rawSupabase.rpc('delete_battery_cascade', { p_battery_id: id });
     if (deletionError) throw deletionError;
@@ -3491,6 +2988,7 @@ export const api = {
     batterySerialBase?: string;
     userId?: string; cellId?: string; grade?: string; remarks?: string;
   }): Promise<{ order: ProductionOrder; batteryIds: string[] }> {
+    requireClientPermission('production_orders.create');
     if (!Number.isInteger(data.quantity) || data.quantity < 1) {
       throw new Error('Quantity must be a positive whole number');
     }
@@ -3699,25 +3197,11 @@ export const api = {
     });
     if (error) throw error;
     const mapped = toAppValue(data || {});
-    const createdBatteryId = mapped.batteryIds?.[0];
-    const createdSerial = String(mapped.battery?.serial_number || mapped.battery?.serialNumber || '');
-    const normalizedCreatedSerial = createdSerial.replace(/^P2G-BP-8KWH-/i, 'P2G-BP-7.5KWH-');
-    const serialMatch = normalizedCreatedSerial.match(/^(.*-)(\d+)$/);
-    if (createdBatteryId && serialMatch) {
-      const [, prefix] = serialMatch;
-      const { data: serialRows } = await rawSupabase.from('batteries').select('serial_number').or('serial_number.ilike.P2G-BP-7.5KWH-%,serial_number.ilike.P2G-BP-8KWH-%');
-      const highest = Math.max(0, ...(serialRows || []).filter((row: any) => String(row.serial_number || '') !== createdSerial).map((row: any) => Number(String(row.serial_number || '').match(/-(\d+)$/)?.[1] || 0)));
-      const nextSerial = `${prefix}${String(highest + 1).padStart(serialMatch[2].length, '0')}`;
-      if (nextSerial !== createdSerial) {
-        const { error: serialError } = await rawSupabase.from('batteries').update({ serial_number: nextSerial }).eq('id', createdBatteryId);
-        if (serialError) throw serialError;
-        if (mapped.battery) mapped.battery.serial_number = nextSerial;
-      }
-    }
     return { order: mapped.order, batteryIds: mapped.batteryIds || [] };
   },
 
   async cancelProductionOrder(id: string, reason?: string, userId?: string): Promise<any> {
+    requireClientPermission('production_orders.edit');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { error } = await rawSupabase.rpc('cancel_production_order_transaction', {
       p_order_id: id,
@@ -3812,6 +3296,7 @@ export const api = {
   },
 
   async assignModuleToBattery(batteryId: string, moduleBarcode: string, moduleIndex: number): Promise<any> {
+    requireClientPermission('assign_module');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('assign_module_to_battery_transaction', {
       p_battery_id: batteryId,
@@ -4128,6 +3613,7 @@ export const api = {
   },
 
   async replaceController(batteryId: string, controllerType: 'BMS' | 'BMU', controllerId: string, userId?: string): Promise<any> {
+    requireClientPermission('production.scan_component');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('replace_controller_transaction', {
       p_battery_id: batteryId,
@@ -4546,6 +4032,7 @@ export const api = {
   },
 
   async finalTest(batteryId: string, payload: { mode?: 'AUTO' | 'MANUAL'; machineId?: string; userId?: string; cellId?: string; grade?: string; remarks?: string; manualValues?: any }): Promise<any> {
+    requireClientPermission('qc.perform');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('record_battery_test_transaction', {
       p_battery_id: batteryId,
@@ -4609,6 +4096,7 @@ export const api = {
   },
 
   async finalQc(batteryId: string, payload: { status: 'PASSED' | 'FAILED'; userId?: string }): Promise<any> {
+    requireClientPermission('qc.approve_final');
     if (payload.status === 'FAILED') {
       if (!rawSupabase) throw new Error('Supabase is not configured.');
       const { data, error } = await rawSupabase.rpc('quarantine_item_transaction', {
@@ -5274,6 +4762,7 @@ export const api = {
   },
 
   async quarantineItem(payload: { itemType: string; itemId: string; reason: string; userId?: string }): Promise<any> {
+    requireClientPermission('MANAGE_INVENTORY');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
 
     let resolvedId = payload.itemId;
@@ -5408,6 +4897,7 @@ export const api = {
   },
 
   async resolveQuarantine(id: string, payload: { action?: string; disposition?: string; notes?: string; dispositionNotes?: string; userId?: string }): Promise<any> {
+    requireClientPermission('MANAGE_INVENTORY');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('resolve_quarantine_transaction', {
       p_quarantine_id: id,
@@ -5529,6 +5019,7 @@ export const api = {
   },
 
   async dispatchBattery(batteryId: string, dispatchReference: string, destination: string): Promise<any> {
+    requireClientPermission('sold.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('dispatch_battery_transaction', {
       p_battery_id: batteryId,
@@ -5540,6 +5031,7 @@ export const api = {
   },
 
   async sellBattery(batteryId: string, client: string): Promise<any> {
+    requireClientPermission('sold.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('sell_battery_transaction', {
       p_battery_id: batteryId,
@@ -5612,6 +5104,7 @@ export const api = {
   },
 
   async returnSoldEntityToWarehouse(entityType: 'BATTERY' | 'RACK', entityId: string): Promise<any> {
+    requireClientPermission('sold.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     
     if (entityType === 'BATTERY') {
@@ -5654,6 +5147,7 @@ export const api = {
   },
 
   async receiveWarehouseEntity(entityType: 'MODULE' | 'BATTERY' | 'RACK', entityId: string, location: 'KARACHI' | 'LAHORE'): Promise<any> {
+    requireClientPermission('warehouse.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data, error } = await rawSupabase.rpc('receive_warehouse_entity_transaction', {
       p_entity_type: entityType,
@@ -5784,6 +5278,7 @@ export const api = {
   },
 
   async updateWarehouseEntityLocation(entityType: 'MODULE' | 'BATTERY' | 'RACK', entityId: string, location: 'KARACHI' | 'LAHORE'): Promise<any> {
+    requireClientPermission('warehouse.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
 
     const trimmedId = String(entityId ?? '').trim();
@@ -5852,6 +5347,7 @@ export const api = {
   },
 
   async removeWarehouseEntity(entityType: 'MODULE' | 'BATTERY' | 'RACK', entityId: string): Promise<any> {
+    requireClientPermission('warehouse.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
 
     const trimmedId = String(entityId ?? '').trim();
@@ -6043,7 +5539,9 @@ export const api = {
       const finalCapacity = rawCapacity > 0 ? rawCapacity : defaultCapacity;
 
       return {
-        ...rack,
+        // Normalize DB snake_case fields once at the service boundary while
+        // retaining the explicit derived rack fields below.
+        ...toAppValue(rack),
         id: rack.id,
         serialNumber: serial,
         qrCode: rack.qrCode || rack.qr_code,
@@ -6089,6 +5587,7 @@ export const api = {
     batteryIdsArg?: string[],
     locationArg?: string
   ): Promise<any> {
+    requireClientPermission('rack_assembly.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     let templateCode = '';
     let batteryIds: string[] = [];
@@ -6147,6 +5646,7 @@ export const api = {
   },
 
   async addPacksToExistingRack(rackId: string, batteryIds: string[]): Promise<any> {
+    requireClientPermission('rack_assembly.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     if (!rackId || batteryIds.length < 1) throw new Error('Select at least one new battery pack.');
     const { data, error } = await rawSupabase.rpc('add_packs_to_existing_rack_transaction', {
@@ -6158,6 +5658,7 @@ export const api = {
   },
 
   async replacePackInExistingRack(rackId: string, slotIndex: number, newBatteryId: string): Promise<any> {
+    requireClientPermission('rack_assembly.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     if (!rackId || !newBatteryId || !Number.isInteger(slotIndex) || slotIndex < 0) {
       throw new Error('A rack, slot, and replacement battery pack are required.');
@@ -6172,6 +5673,7 @@ export const api = {
   },
 
   async saveRackPackLayout(rackId: string, batteryIds: string[], location: string): Promise<any> {
+    requireClientPermission('rack_assembly.view');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     if (!rackId || batteryIds.length < 1 || !location.trim()) {
       throw new Error('A rack, at least one battery pack, and a location are required.');
@@ -6433,6 +5935,7 @@ export const api = {
   },
 
   async deleteRack(rackId: string): Promise<void> {
+    requireClientPermission('MANAGE_INVENTORY');
     if (!rawSupabase) throw new Error('Supabase is not configured.');
     const { data: packLinks } = await supabase
       .from('rack_packs')
@@ -6553,8 +6056,12 @@ export const api = {
         }
         return;
       }
+      const errorBody = await response.json().catch(() => ({}));
+      throw new Error(errorBody.error || `Issue request failed (${response.status})`);
     } catch {
-      // In standalone Node/test environment or if server fetch fails, fallback to direct client update
+      // Only fall back when the API is unavailable in standalone/test mode.
+      // Authorization and validation failures must never be bypassed.
+      if (typeof window !== 'undefined' && rawSupabase) throw new Error('Unable to issue item through the authorized API.');
     }
 
     const tableMap: Record<string, string> = {
@@ -6680,8 +6187,12 @@ export const api = {
         }
         return;
       }
+      const errorBody = await response.json().catch(() => ({}));
+      throw new Error(errorBody.error || `Return request failed (${response.status})`);
     } catch {
-      // In standalone Node/test environment or if server fetch fails, fallback to direct client update
+      // Only fall back when the API is unavailable in standalone/test mode.
+      // Authorization and validation failures must never be bypassed.
+      if (typeof window !== 'undefined' && rawSupabase) throw new Error('Unable to return item through the authorized API.');
     }
 
     const tableMap: Record<string, string> = {
@@ -7095,6 +6606,7 @@ export const api = {
   },
 
   async toggleMachineStatus(id: string, status: 'ONLINE' | 'OFFLINE' | 'MAINTENANCE'): Promise<MachineStation> {
+    requireClientPermission('machines.edit');
     const { data, error } = await supabase.from('machine_configurations').update({ status }).eq('id', id).select();
     if (error) throw error;
     return data?.[0] || {};

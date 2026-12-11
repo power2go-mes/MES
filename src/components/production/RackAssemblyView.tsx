@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { BatteryUnit, RackUnit, RackShellTemplate } from '../../types';
 import {
@@ -29,7 +30,8 @@ import { normalizeRackSerial } from '../../lib/rackNaming';
 const displayRackSerial = normalizeRackSerial;
 
 export const RackAssemblyView: React.FC = () => {
-  const { addNotification, setActiveView, refreshKey, triggerRefresh, rackAssemblyEditId, setRackAssemblyEditId } = useApp();
+  const { addNotification, setActiveView, refreshKey, triggerRefresh, rackAssemblyEditId, setRackAssemblyEditId, confirmAction } = useApp();
+  const { hasPermission } = useAuth();
 
   // Step state: 1 = Choose Voltage, 2 = Choose Shell, 3 = Flexible 2D Pack Builder
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -185,10 +187,10 @@ export const RackAssemblyView: React.FC = () => {
       setRacks(allRacks);
       setShellTemplates(shells);
     } catch (error: any) {
-      addNotification('error', 'Rack Load Failed', error.message || 'Could not load rack data.');
+      if (loadVersion === batteryLoadVersionRef.current) addNotification('error', 'Rack Load Failed', error.message || 'Could not load rack data.');
     } finally {
       if (loadVersion === batteryLoadVersionRef.current) batteryPageRequestRef.current = false;
-      if (!silent) setLoading(false);
+      if (!silent && loadVersion === batteryLoadVersionRef.current) setLoading(false);
     }
   };
 
@@ -313,6 +315,10 @@ export const RackAssemblyView: React.FC = () => {
   };
 
   const assemble = async () => {
+    if (!hasPermission('rack_assembly.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to modify racks.');
+      return;
+    }
     if (assemblyInFlightRef.current || selected.length < 1 || selected.length > maxSlots || !physicalQc || !voltageQc || !selectedShell) return;
     if (editingRack && replacementSlotIndex !== null && !replacementBatteryId) return;
     if (editingRack && replacementSlotIndex === null && !hasRackEditChanges) return;
@@ -323,7 +329,7 @@ export const RackAssemblyView: React.FC = () => {
       const confirmText = removedIds.length
         ? `Save these rack changes? Removed pack(s) ${removedNames} will return to IN_STOCK.`
         : 'Save the pack layout changes?';
-      if (!window.confirm(confirmText)) return;
+      if (!await confirmAction('Save rack changes?', confirmText, 'Save')) return;
     }
     assemblyInFlightRef.current = true;
     setSaving(true);
@@ -425,6 +431,10 @@ export const RackAssemblyView: React.FC = () => {
   };
 
   const sell = async (rack: RackUnit) => {
+    if (!hasPermission('rack_assembly.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to sell racks.');
+      return;
+    }
     if (!destination.trim() || !reference.trim()) return;
     setSaving(true);
     try {

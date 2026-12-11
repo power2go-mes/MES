@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import { RackShellTemplate } from '../../types';
 import {
   Boxes,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 
 export const RackShellConfiguratorView: React.FC = () => {
-  const { addNotification, triggerRefresh, refreshKey } = useApp();
+  const { addNotification, triggerRefresh, refreshKey, confirmAction } = useApp();
   const { hasPermission } = useAuth();
 
   const [shells, setshells] = useState<RackShellTemplate[]>([]);
@@ -38,6 +39,7 @@ export const RackShellConfiguratorView: React.FC = () => {
   const [stockQuantities, setStockQuantities] = useState<Record<string, number>>({});
   const [updatingStockId, setUpdatingStockId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadShells();
@@ -59,19 +61,27 @@ export const RackShellConfiguratorView: React.FC = () => {
 
   const loadShells = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.getRackShellTemplates(true);
       setshells(res);
     } catch (err: any) {
-      console.error('Failed to load rack shell templates', err);
-      addNotification('error', 'Error Loading Shells', err.message || 'Could not load rack shell templates.');
+      const message = err instanceof Error ? err.message : 'Could not load rack shell templates.';
+      setLoadError(message);
+      addNotification('error', 'Shell data unavailable', message);
     } finally {
       setLoading(false);
     }
   };
 
+  if (loadError) return <RetryState title="Rack shell data unavailable" message={loadError} onRetry={loadShells} />;
+
   const handleCreateShell = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('products.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to create rack shell templates.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const generatedCode = `SHELL_${shellType}_${Math.round(nominalCapacityKwh)}KWH_${voltageType}`;
@@ -109,6 +119,10 @@ export const RackShellConfiguratorView: React.FC = () => {
   };
 
   const handleSetStock = async (shell: RackShellTemplate) => {
+    if (!hasPermission('products.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to update shell stock.');
+      return;
+    }
     const quantity = Math.max(0, Math.floor(Number(stockQuantities[shell.id] ?? shell.availableQuantity ?? 0)));
     setUpdatingStockId(shell.id);
     try {
@@ -125,7 +139,11 @@ export const RackShellConfiguratorView: React.FC = () => {
   };
 
   const handleDeleteShell = async (id: string, shellName: string) => {
-    if (!window.confirm(`Are you sure you want to deactivate template "${shellName}"?`)) return;
+    if (!hasPermission('products.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to deactivate shell templates.');
+      return;
+    }
+    if (!await confirmAction('Deactivate shell template?', `Deactivate template "${shellName}"?`, 'Deactivate')) return;
     try {
       await api.deleteRackShellTemplate(id);
       addNotification('info', 'Template Deactivated', `Shell template "${shellName}" was deactivated.`);

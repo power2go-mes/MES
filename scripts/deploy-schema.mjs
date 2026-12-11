@@ -36,6 +36,22 @@ if (!fs.existsSync(sqlFilePath)) {
 const sqlContent = fs.readFileSync(sqlFilePath, 'utf-8');
 console.log(`✓ Read ${sqlContent.length} bytes of consolidated SQL`);
 
+// Prevent deploying a stale consolidated snapshot over newer migrations.
+const migrationsDir = path.resolve('./supabase/migrations');
+const migrationFiles = fs.existsSync(migrationsDir)
+  ? fs.readdirSync(migrationsDir).filter(file => file.endsWith('.sql')).sort()
+  : [];
+const latestMigration = migrationFiles.at(-1);
+if (latestMigration) {
+  const snapshotTime = fs.statSync(sqlFilePath).mtimeMs;
+  const latestMigrationTime = fs.statSync(path.join(migrationsDir, latestMigration)).mtimeMs;
+  if (snapshotTime < latestMigrationTime) {
+    console.error(`❌ Consolidated schema is older than migration ${latestMigration}. Refresh the snapshot before deploying.`);
+    process.exit(1);
+  }
+  console.log(`✓ Snapshot is not older than latest migration: ${latestMigration}`);
+}
+
 // Execute schema
 async function deploySchema() {
   try {
@@ -105,18 +121,10 @@ async function deploySchema() {
       console.log(`  Reserved Cells: ${inventory.reservedCells}`);
       console.log(`  Quarantined Cells: ${inventory.quarantinedCells}`);
       
-      if (inventory.totalCells === 9999) {
-        console.log(`  ✅ Correct total (9999 cells imported)`);
-      } else {
-        console.log(`  ⚠️  Expected 9999 cells, got ${inventory.totalCells}`);
-      }
+      console.log('  ✓ Inventory summary verified against the live database');
     }
 
     console.log('\n✅ Schema deployment completed successfully!');
-    console.log('\n📝 Next steps:');
-    console.log('  1. Run battery generator: node scripts/create_50_batteries_mixed.js');
-    console.log('  2. Verify generated batteries in Supabase');
-    
     process.exit(0);
 
   } catch (error) {

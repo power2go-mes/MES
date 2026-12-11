@@ -838,7 +838,7 @@ export function generateFourPageFatPdf(data?: Partial<FatFourPageReportData> | n
   doc.setTextColor(0, 0, 0);
   doc.text('3. Final Assessment & Approval', leftX, 502);
 
-  const approval = d.approval || {};
+  const approval = (d.approval || {}) as FatFourPageReportData['approval'];
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.text('Overall result:', leftX, 524);

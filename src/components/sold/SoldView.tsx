@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { normalizeRackTemplateLabel } from '../../lib/rackNaming';
 import { normalizeBatterySerial } from '../../lib/batteryNaming';
@@ -20,7 +21,8 @@ type SaleHistoryItem = {
 };
 
 export const SoldView: React.FC = () => {
-  const { refreshKey, addNotification, triggerRefresh } = useApp();
+  const { refreshKey, addNotification, triggerRefresh, confirmAction } = useApp();
+  const { hasPermission } = useAuth();
   const [batteries, setBatteries] = useState<BatterySummary[]>([]);
   const [racks, setRacks] = useState<RackUnit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +63,10 @@ export const SoldView: React.FC = () => {
 
   const saveEdit = async () => {
     if (!editingSale || !editClient.trim()) return;
+    if (!hasPermission('sold.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to edit sale history.');
+      return;
+    }
     setSaving(true);
     try {
       await api.updateSaleHistory(editingSale.id, editClient.trim());
@@ -75,7 +81,11 @@ export const SoldView: React.FC = () => {
   };
 
   const deleteSale = async (sale: SaleHistoryItem) => {
-    if (!window.confirm(`Delete the sale history for ${sale.serialNumber}? The item will remain SOLD.`)) return;
+    if (!hasPermission('sold.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to delete sale history.');
+      return;
+    }
+    if (!await confirmAction('Delete sale history?', `Delete the sale history for ${sale.serialNumber}? The item will remain SOLD.`, 'Delete')) return;
     setSaving(true);
     try {
       await api.deleteSaleHistory(sale.id);
@@ -89,7 +99,11 @@ export const SoldView: React.FC = () => {
   };
 
   const returnToWarehouse = async (sale: SaleHistoryItem) => {
-    if (!window.confirm(`Return ${sale.serialNumber} to its previous warehouse? This will remove it from sold items.`)) return;
+    if (!hasPermission('sold.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to return sold inventory.');
+      return;
+    }
+    if (!await confirmAction('Return to warehouse?', `Return ${sale.serialNumber} to its previous warehouse? This will remove it from sold items.`, 'Return')) return;
     setSaving(true);
     try {
       const result = await api.returnSoldEntityToWarehouse(sale.entityType, sale.entityId);
@@ -131,6 +145,10 @@ export const SoldView: React.FC = () => {
 
   const submitSale = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!hasPermission('sold.view')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to record sales.');
+      return;
+    }
     if (selectedIds.length === 0 || !client.trim()) return;
     setSaving(true);
     try {

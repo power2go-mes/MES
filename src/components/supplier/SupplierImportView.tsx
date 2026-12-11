@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
-import { ProductTemplate, Supplier, SupplierImportSummary } from '../../types';
+import { Supplier, SupplierImportSummary } from '../../types';
 import {
   Truck,
   Upload,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { parseModuleImportGroups } from '../../lib/moduleImportParser';
+import { RetryState } from '../common/RetryState';
 
 interface ParsedRow {
   index: number;
@@ -36,17 +37,6 @@ interface ParsedRow {
   errors: string[];
 }
 
-interface ParsedBatteryRow {
-  index: number;
-  batterySerialNumber: string;
-  bmuSerialNumber?: string;
-  bmsSerialNumber?: string;
-  cellQrCodes?: string[];
-  cellCount?: number;
-  isValid: boolean;
-  errors: string[];
-}
-
 interface ParsedModuleGroup {
   moduleNumber: string;
   qrCodes: string[];
@@ -56,14 +46,9 @@ interface ParsedModuleGroup {
 
 export const SupplierImportView: React.FC = () => {
   const { addNotification, triggerRefresh, refreshKey } = useApp();
-  const { currentUser } = useAuth();
+  const { currentUser, hasPermission } = useAuth();
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [batteryTemplates, setBatteryTemplates] = useState<ProductTemplate[]>([]);
-  const [selectedBatteryTemplateId, setSelectedBatteryTemplateId] = useState('');
-  const [availableBmsCount, setAvailableBmsCount] = useState(0);
-  const [availableBmuCount, setAvailableBmuCount] = useState(0);
-  const [controllerType, setControllerType] = useState<'BMS' | 'BMU'>('BMS');
   const [loading, setLoading] = useState(false);
   const [importResult, setImportResult] = useState<{ summary: SupplierImportSummary; importedCount: number } | null>(null);
 
@@ -73,51 +58,32 @@ export const SupplierImportView: React.FC = () => {
   const [headersFound, setHeadersFound] = useState<Record<string, boolean>>({});
   const [previewMode, setPreviewMode] = useState(false);
 
-  // Battery Batch Import State
-  const [batteryImportFileName, setBatteryImportFileName] = useState('');
-  const [batteryParsedRows, setBatteryParsedRows] = useState<ParsedBatteryRow[]>([]);
-  const [batteryPreviewMode, setBatteryPreviewMode] = useState(false);
-  const [batteryImportResult, setBatteryImportResult] = useState<any>(null);
   const [moduleImportFileName, setModuleImportFileName] = useState('');
   const [moduleParsedGroups, setModuleParsedGroups] = useState<ParsedModuleGroup[]>([]);
   const [modulePreviewMode, setModulePreviewMode] = useState(false);
   const [moduleImporting, setModuleImporting] = useState(false);
   const [moduleImportType, setModuleImportType] = useState<'8S' | '12S'>('8S');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
   }, [refreshKey]);
 
   const loadData = async () => {
+    setLoadError(null);
     try {
-      const [sups, products, bmsUnits, bmuUnits] = await Promise.all([
+      const [sups] = await Promise.all([
         api.getSuppliers(),
-        api.getProducts(),
-        api.getBmsUnits(),
-        api.getBmuUnits(),
       ]);
       setSuppliers(sups);
-      const isAvailable = (item: { status?: string; assignedToBatteryId?: string; reservedForBatteryId?: string }) =>
-        !['QUARANTINED', 'FAILED', 'ARCHIVED'].includes(String(item.status || '').toUpperCase())
-        && !item.assignedToBatteryId
-        && !item.reservedForBatteryId;
-      const availableBmsRows = bmsUnits.filter(isAvailable);
-      const availableBmuRows = bmuUnits.filter(isAvailable);
-      setAvailableBmsCount(availableBmsRows.length);
-      setAvailableBmuCount(availableBmuRows.length);
-      const activeProducts = products.filter(product => product.active !== false);
-      setBatteryTemplates(activeProducts);
-      setSelectedBatteryTemplateId(current => current && activeProducts.some(product => product.id === current)
-        ? current
-        : activeProducts[0]?.id || '');
     } catch (err) {
-      console.error('Failed to load supplier data', err);
+      const message = err instanceof Error ? err.message : 'Could not load supplier data.';
+      setLoadError(message);
+      addNotification('error', 'Supplier data unavailable', message);
     }
   };
 
   const normalizeHeader = (h: string) => h.toLowerCase().trim().replace(/[\s-]+/g, '_');
-  const normalizeControllerSerial = (value: string) => value.trim().replace(/\s*-\s*/g, '-');
-
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -234,6 +200,10 @@ export const SupplierImportView: React.FC = () => {
   };
 
   const confirmImport = async () => {
+    if (!hasPermission('cells.create')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to import supplier cells.');
+      return;
+    }
     setLoading(true);
     try {
       // Map Canonical payload
@@ -305,6 +275,10 @@ export const SupplierImportView: React.FC = () => {
   };
 
   const confirmModuleImport = async () => {
+    if (!hasPermission('modules.create')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to create modules.');
+      return;
+    }
     const validGroups = moduleParsedGroups.filter(group => group.isValid);
     if (validGroups.length === 0) return;
     setModuleImporting(true);
@@ -323,313 +297,9 @@ export const SupplierImportView: React.FC = () => {
     }
   };
 
-  const handleBatteryFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const selectedTemplate = batteryTemplates.find(product => product.id === selectedBatteryTemplateId);
-    if (!selectedTemplate) {
-      addNotification('error', 'Select Battery Type', 'Choose a product template before uploading a battery batch.');
-      e.target.value = '';
-      return;
-    }
-
-    // BUG-16 fix: show loading state so UI is not clickable during parse
-    setLoading(true);
-    setBatteryPreviewMode(false);
-    setBatteryImportResult(null);
-    setBatteryParsedRows([]);
-
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const data = reader.result;
-        if (!data) throw new Error('No spreadsheet content was loaded.');
-
-        const workbook = XLSX.read(data, { type: 'binary', cellDates: true });
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        // raw:false converts numbers to strings, defval:'' fills empty cells from merged regions
-        const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false }) as Record<string, any>[];
-
-        if (rawRows.length === 0) {
-          throw new Error('The spreadsheet is empty or has no data rows.');
-        }
-
-        /**
-         * Flexible column-value finder.
-         * Excel merged cells only store their value in the TOP-LEFT cell of the merge;
-         * all other cells in the merge are empty. We therefore track state across rows.
-         *
-         * Column aliases supported (case-insensitive, partial match):
-         *   QR code : 'qr code', 'qr', 'qrcode', 'barcode', 'cell qr', 'cell_qr'
-         *   Battery  : 'battery', 'battery serial', 'battery_serial', 'battery_no', 'battery number'
-         *   BMU      : 'bmu', 'bmu serial', 'bmu_serial', 'controller'
-         *   Modul    : 'modul', 'module', 'module no', 'module_no'
-         */
-        const findColValue = (row: Record<string, any>, ...keys: string[]): string => {
-          // Exact header match first
-          for (const key of keys) {
-            const k = key.toLowerCase().trim();
-            for (const [col, val] of Object.entries(row)) {
-              if (col.toLowerCase().trim() === k) {
-                const v = String(val ?? '').trim();
-                if (v) return v;
-              }
-            }
-          }
-          // Partial match (header contains the keyword)
-          for (const key of keys) {
-            const k = key.toLowerCase().trim();
-            for (const [col, val] of Object.entries(row)) {
-              if (col.toLowerCase().trim().includes(k)) {
-                const v = String(val ?? '').trim();
-                if (v) return v;
-              }
-            }
-          }
-          return '';
-        };
-
-        /**
-         * Parse battery groups from the Excel.
-         *
-         * Format (from the uploaded screenshot):
-         *   Col A (S)       : Slot number 1-12 per module
-         *   Col B (QR code) : Cell QR / barcode (one per row)
-         *   Col C (Modul)   : Module number 1 or 2 (merged — appears once per 12 rows)
-         *   Col D (Battery) : Battery sequence number (merged — appears once per 24 rows)
-         *   Col E (BMU)     : BMU serial (merged — appears once per 24 rows)
-         *
-         * Because xlsx stores merged-cell values only in the FIRST row of the merge,
-         * we detect a new battery when Battery column has a non-empty value.
-         */
-        const batteryGroups: Map<string, {
-          rawSerial: string;
-          bmuSerial: string;
-          bmsSerial: string;
-          qrCodes: string[];
-          seqNumber: number;
-        }> = new Map();
-
-        let currentKey = '';
-        let batteryCounter = 0;
-        const now = new Date();
-        const dayMonth = `${String(now.getDate()).padStart(2, '0')}${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const batteryPower = Number(selectedTemplate.capacityKwh || 5).toString().replace(/\.0+$/, '');
-
-        for (const row of rawRows) {
-          const qrCode   = findColValue(row, 'QR code', 'qr', 'qrcode', 'barcode', 'cell qr', 'cell_qr');
-          const batteryVal = findColValue(row, 'Battery', 'battery serial', 'battery_serial', 'battery_no', 'battery number', 'battery');
-          const bmuVal = controllerType === 'BMU' ? normalizeControllerSerial(findColValue(row, 'BMU', 'bmu serial', 'bmu_serial', 'controller')) : '';
-          const bmsVal = controllerType === 'BMS' ? normalizeControllerSerial(findColValue(row, 'BMS', 'bms serial', 'bms_serial', 'bms number', 'bms')) : '';
-
-          // A non-empty Battery column value signals the start of a new battery group
-          if (batteryVal) {
-            batteryCounter++;
-            currentKey = `bat_${batteryCounter}`;
-
-            const numericBatteryValue = String(batteryVal).trim().match(/\d+/)?.[0];
-            const batterySequence = numericBatteryValue ? Number(numericBatteryValue) : batteryCounter;
-            const displayBatteryPower = batteryPower === '8' ? '7.5' : batteryPower;
-            const rawSerial = `P2G-BP-${displayBatteryPower}KWH-${dayMonth}-${String(batterySequence).padStart(4, '0')}`;
-
-            batteryGroups.set(currentKey, {
-              rawSerial,
-              bmuSerial: bmuVal,
-              bmsSerial: bmsVal,
-              qrCodes: [],
-              seqNumber: batteryCounter,
-            });
-          }
-
-          // BUG-15 fix: capture BMU from ANY row in the group (not just the battery-header row)
-          if (bmuVal && currentKey) {
-            const g = batteryGroups.get(currentKey);
-            if (g && !g.bmuSerial) g.bmuSerial = bmuVal;
-          }
-          if (bmsVal && currentKey) {
-            const g = batteryGroups.get(currentKey);
-            if (g && !g.bmsSerial) g.bmsSerial = bmsVal;
-          }
-
-          // Accumulate cell QR codes into the current battery group
-          if (qrCode && currentKey) {
-            batteryGroups.get(currentKey)?.qrCodes.push(qrCode.trim());
-          }
-        }
-
-        if (batteryGroups.size === 0) {
-          throw new Error(
-            'No battery groups were found in the spreadsheet. ' +
-            'Make sure the file has a "Battery" column with a number or serial for each battery, ' +
-            'and a "QR code" column with one cell barcode per row (24 rows per battery: 2 modules × 12 cells).'
-          );
-        }
-
-        // Build per-battery validation
-        const globalQrSeen = new Map<string, number>();
-        const normalizedRows = Array.from(batteryGroups.values()).map((group, idx) => {
-          const errors: string[] = [];
-
-          // Validate against the product selected before upload.
-          if (group.qrCodes.length !== selectedTemplate.totalCells) {
-            errors.push(
-              `Expected ${selectedTemplate.totalCells} cells (${selectedTemplate.numModules} modules × ${selectedTemplate.cellsPerModule}), found ${group.qrCodes.length}`
-            );
-          }
-
-          // Check for duplicates within this battery
-          const localSeen = new Set<string>();
-          const localDups: string[] = [];
-          for (const qr of group.qrCodes) {
-            const norm = qr.toLowerCase();
-            if (norm && localSeen.has(norm)) localDups.push(qr);
-            if (norm) localSeen.add(norm);
-            // Track globally for cross-battery warnings
-            if (norm) globalQrSeen.set(norm, (globalQrSeen.get(norm) || 0) + 1);
-          }
-          if (localDups.length > 0) {
-            errors.push(
-              `${localDups.length} duplicate QR code(s) within battery: ${localDups.slice(0, 3).join(', ')}`
-            );
-          }
-
-          return {
-            index: idx + 2,
-            batterySerialNumber: group.rawSerial,
-            bmuSerialNumber: group.bmuSerial || '',
-            bmsSerialNumber: group.bmsSerial || '',
-            cellQrCodes: group.qrCodes,
-            cellCount: group.qrCodes.length,
-            isValid: errors.length === 0,
-            errors,
-          };
-        });
-
-        // Cross-battery duplicate summary
-        let crossBatteryDups = 0;
-        for (const count of globalQrSeen.values()) {
-          if (count > 1) crossBatteryDups++;
-        }
-
-        setBatteryParsedRows(normalizedRows);
-        setBatteryImportFileName(file.name);
-        setBatteryPreviewMode(true);
-
-        const invalidCount = normalizedRows.filter(r => !r.isValid).length;
-        const validCount = normalizedRows.filter(r => r.isValid).length;
-        const totalCells = normalizedRows.reduce((s, r) => s + r.cellCount, 0);
-
-        if (invalidCount > 0 || crossBatteryDups > 0) {
-          addNotification(
-            'warning',
-            'Battery Excel Parsed with Issues',
-            `Loaded ${normalizedRows.length} batteries (${validCount} valid, ${invalidCount} with errors). ` +
-            `${totalCells} total cells. ` +
-            (crossBatteryDups > 0 ? `${crossBatteryDups} QR code(s) appear in multiple batteries.` : '')
-          );
-        } else {
-          addNotification(
-            'success',
-            'Battery Excel Parsed Successfully',
-            `Loaded ${normalizedRows.length} batteries · ${totalCells} cells · Ready to validate.`
-          );
-        }
-      } catch (err: any) {
-        addNotification('error', 'Battery File Parse Failed', err.message);
-      } finally {
-        setLoading(false);
-        if (e.target) e.target.value = '';
-      }
-    };
-    reader.readAsBinaryString(file);
-  };
-
-  const confirmBatteryImport = async () => {
-    // BUG-17 fix: don't block the entire import on a few invalid rows.
-    // Import valid rows only and warn the user about skipped ones.
-    const validRows = batteryParsedRows.filter(row => row.isValid);
-    const invalidRows = batteryParsedRows.filter(row => !row.isValid);
-
-    if (validRows.length === 0) {
-      addNotification(
-        'error',
-        'No Valid Batteries',
-        'All batteries in the file have errors. Fix your spreadsheet and re-upload.'
-      );
-      return;
-    }
-
-    if (invalidRows.length > 0) {
-      addNotification(
-        'warning',
-        `Skipping ${invalidRows.length} Invalid ${invalidRows.length === 1 ? 'Battery' : 'Batteries'}`,
-        `Processing ${validRows.length} valid ${validRows.length === 1 ? 'battery' : 'batteries'}. ` +
-        `${invalidRows.length} with errors will be skipped.`
-      );
-    }
-
-    const payloadRows = validRows.map((row, index) => ({
-      batterySerialNumber: row.batterySerialNumber,
-      bmuSerialNumber: controllerType === 'BMU' ? row.bmuSerialNumber || undefined : undefined,
-      bmsSerialNumber: controllerType === 'BMS' ? row.bmsSerialNumber || undefined : undefined,
-      cellQrCodes: Array.isArray(row.cellQrCodes) ? row.cellQrCodes : [],
-    }));
-
-    setLoading(true);
-    try {
-      const result = await api.bulkInitializeBatteryBatch({
-        rows: payloadRows,
-        productId: selectedBatteryTemplateId,
-        controllerType,
-        userId: currentUser.id,
-      });
-
-      setBatteryImportResult(result);
-      addNotification(
-        'success',
-        'Battery Batch Validated',
-        `Validated ${result.batchSize} batteries for ${result.template.name}. ` +
-        `Required ${result.order.requiredCells} cells and ${result.order.requiredBmUs} BMUs.`
-      );
-      setBatteryPreviewMode(false);
-      triggerRefresh();
-    } catch (err: any) {
-      addNotification('error', 'Battery Batch Validation Failed', err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const createBatteryBatch = async () => {
-    if (!batteryImportResult) {
-      addNotification('error', 'No batch to create', 'Please validate a battery batch first.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const result = await api.createBulkBatteryBatch({
-        batchPlan: batteryImportResult,
-        userId: currentUser.id,
-      });
-
-      addNotification(
-        'success',
-        'Production Batch Created',
-        `Created ${result.batteryCount} batteries with ${result.cellsAllocated} cells. Production Order: ${result.productionOrderId}`
-      );
-      setBatteryImportResult(null);
-      setBatteryPreviewMode(false);
-      setBatteryParsedRows([]);
-      triggerRefresh();
-    } catch (err: any) {
-      addNotification('error', 'Batch Creation Failed', err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const allHeadersFound = Object.values(headersFound).every(Boolean);
+
+  if (loadError) return <RetryState title="Supplier data unavailable" message={loadError} onRetry={loadData} />;
 
   return (
     <div className="flex-1 p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto">
@@ -665,65 +335,6 @@ export const SupplierImportView: React.FC = () => {
         </div>
       )}
 
-      {!batteryPreviewMode && !batteryImportResult && (
-        <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900">Battery Batch Upload</h2>
-            <span className="text-[10px] uppercase tracking-wider text-slate-500">Existing stock allocation</span>
-          </div>
-
-          <label className="block text-xs font-bold text-slate-700">
-            Battery product template
-            <select
-              value={selectedBatteryTemplateId}
-              onChange={event => setSelectedBatteryTemplateId(event.target.value)}
-              disabled={loading || batteryTemplates.length === 0}
-              className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 outline-none focus:border-emerald-500 disabled:bg-slate-50"
-            >
-              {batteryTemplates.length === 0 && <option value="">No active product templates available</option>}
-              {batteryTemplates.map(product => (
-                <option key={product.id} value={product.id}>
-                  {product.name} · {product.capacityKwh} kWh · {product.numModules} modules × {product.cellsPerModule} cells
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block font-normal text-slate-400">Select the battery type before choosing a file.</span>
-          </label>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-100 p-1">
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                onClick={() => setControllerType('BMS')}
-                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${controllerType === 'BMS' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-transparent text-slate-600 hover:bg-white'}`}
-              >
-                BMS · {availableBmsCount} available
-              </button>
-              <button
-                type="button"
-                onClick={() => setControllerType('BMU')}
-                className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${controllerType === 'BMU' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-transparent text-slate-600 hover:bg-white'}`}
-              >
-                BMU · {availableBmuCount} available
-              </button>
-            </div>
-          </div>
-
-          <div className="border-2 border-dashed border-slate-200 rounded-2xl p-7 text-center relative hover:border-emerald-500">
-            <input
-              type="file"
-              accept=".csv,.xlsx,.xls"
-              onChange={handleBatteryFileUpload}
-              disabled={loading || !selectedBatteryTemplateId}
-              className="absolute inset-0 opacity-0 cursor-pointer"
-            />
-            <Boxes className="w-10 h-10 text-emerald-500 mx-auto mb-2 opacity-80" />
-            <p className="text-xs font-bold text-slate-800">Upload Battery Excel / CSV</p>
-            <p className="text-[11px] text-slate-400 mt-1">Uses one {controllerType} serial from available inventory for each battery, plus imported cells already in stock.</p>
-          </div>
-        </div>
-      )}
-
       {!modulePreviewMode && (
         <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 space-y-5">
           <div className="flex items-center justify-between gap-3">
@@ -744,120 +355,6 @@ export const SupplierImportView: React.FC = () => {
           <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-bold text-slate-900">Module Import Preview</h2><div className="flex items-center gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{moduleImportType} · {moduleImportType === '8S' ? 8 : 12} cells</span><button type="button" onClick={() => setModulePreviewMode(false)} className="text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600">Close</button></div></div>
           <div className="max-h-[300px] overflow-auto border border-slate-200 rounded"><table className="w-full text-left text-[11px]"><thead className="bg-slate-50 text-slate-500 sticky top-0"><tr><th className="px-3 py-2">Module</th><th className="px-3 py-2">QR codes</th><th className="px-3 py-2">Status</th></tr></thead><tbody>{moduleParsedGroups.map(group => <tr key={group.moduleNumber} className="border-t border-slate-100"><td className="px-3 py-2 font-bold">{group.moduleNumber}</td><td className="px-3 py-2 font-mono">{group.qrCodes.length}</td><td className={`px-3 py-2 font-bold ${group.isValid ? 'text-emerald-700' : 'text-red-700'}`}>{group.isValid ? `VALID ${moduleImportType}` : group.errors[0]}</td></tr>)}</tbody></table></div>
           <div className="flex justify-end"><button type="button" onClick={() => void confirmModuleImport()} disabled={moduleImporting || !moduleParsedGroups.some(group => group.isValid)} className="px-4 py-2 bg-cyan-600 text-white text-xs font-bold rounded-xl disabled:opacity-50">{moduleImporting ? 'Creating modules...' : `Create ${moduleParsedGroups.filter(group => group.isValid).length} modules`}</button></div>
-        </div>
-      )}
-
-      {batteryPreviewMode && (
-        <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900">Battery Batch Validation</h2>
-            <button
-              type="button"
-              onClick={() => setBatteryPreviewMode(false)}
-              className="text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="grid grid-cols-4 gap-4 text-center border-y border-slate-100 py-3">
-            <div><span className="block text-xl font-black text-slate-900">{batteryParsedRows.length}</span><span className="text-xs text-slate-500">Total Batteries</span></div>
-            <div><span className="block text-xl font-black text-emerald-600">{batteryParsedRows.filter(r => r.isValid).length}</span><span className="text-xs text-slate-500">Valid</span></div>
-            <div><span className="block text-xl font-black text-slate-900">{batteryParsedRows.reduce((sum, r) => sum + (r.cellCount || 0), 0)}</span><span className="text-xs text-slate-500">Total Cells</span></div>
-            <div><span className="block text-xl font-black text-sky-600">{batteryParsedRows.length > 0 ? Math.round(batteryParsedRows.reduce((sum, r) => sum + (r.cellCount || 0), 0) / batteryParsedRows.length) : 0}</span><span className="text-xs text-slate-500">Cells/Battery</span></div>
-          </div>
-
-          <div className="max-h-[250px] overflow-auto border border-slate-200 rounded">
-            <table className="w-full text-left text-[11px]">
-              <thead className="bg-slate-50 text-slate-500 sticky top-0">
-                <tr>
-                  <th className="px-3 py-2">Battery #</th>
-                  <th className="px-3 py-2">Generated Serial</th>
-                  <th className="px-3 py-2">Cells</th>
-                  <th className="px-3 py-2">{controllerType} Serial</th>
-                  <th className="px-3 py-2">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {batteryParsedRows.map((row, idx) => (
-                  <tr key={`${row.index}-${row.batterySerialNumber}`} className="border-t border-slate-100">
-                    <td className="px-3 py-2 text-center font-bold text-slate-900">{idx + 1}</td>
-                    <td className="px-3 py-2 font-mono text-xs">{row.batterySerialNumber}</td>
-                    <td className="px-3 py-2 text-center">{row.cellCount}</td>
-                    <td className="px-3 py-2 font-mono text-xs">{controllerType === 'BMS' ? row.bmsSerialNumber || 'Missing' : row.bmuSerialNumber || 'Missing'}</td>
-                    <td className="px-3 py-2">
-                      <span className={`inline-flex rounded-full px-2 py-1 text-[10px] font-bold ${row.isValid ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-800 text-white'}`}>
-                        {row.isValid ? 'VALID' : 'INVALID'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={confirmBatteryImport}
-              disabled={loading || batteryParsedRows.filter(row => row.isValid).length === 0}
-              className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl disabled:opacity-50"
-            >
-              {loading ? 'Validating...' : 'Validate & Prepare Batch'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {batteryImportResult && (
-        <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900">Battery Batch Result</h2>
-            <button
-              type="button"
-              onClick={() => setBatteryImportResult(null)}
-              className="text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="text-slate-500">Total batteries</div>
-              <div className="mt-1 text-lg font-black text-slate-900">{batteryImportResult.batchSize}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="text-slate-500">Template</div>
-              <div className="mt-1 text-sm font-bold text-slate-900">{batteryImportResult.template?.name || '—'}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="text-slate-500">Cells required</div>
-              <div className="mt-1 text-lg font-black text-slate-900">{batteryImportResult.order?.requiredCells || 0}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="text-slate-500">BMUs required</div>
-              <div className="mt-1 text-lg font-black text-slate-900">{batteryImportResult.order?.requiredBmUs || 0}</div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setBatteryImportResult(null)}
-              className="px-4 py-2.5 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl hover:bg-slate-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={createBatteryBatch}
-              disabled={loading}
-              className="px-4 py-2.5 bg-emerald-600 text-white text-xs font-bold rounded-xl disabled:opacity-50 hover:bg-emerald-700"
-            >
-              {loading ? 'Creating Batch...' : 'Create Production Batch'}
-            </button>
-          </div>
         </div>
       )}
 

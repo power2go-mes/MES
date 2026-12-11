@@ -5,6 +5,7 @@ import {
   supabase,
   resolveLoginEmail,
 } from '../lib/supabaseBrowser';
+import { setClientPermissionUser } from '../lib/clientPermissionGuard';
 
 export type AuthState = 'AUTH_LOADING' | 'AUTHENTICATED' | 'UNAUTHENTICATED';
 
@@ -77,6 +78,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isAuthenticated = !!currentUser;
   const state: AuthState = authLoading ? 'AUTH_LOADING' : isAuthenticated ? 'AUTHENTICATED' : 'UNAUTHENTICATED';
+
+  useEffect(() => {
+    setClientPermissionUser(currentUser);
+    return () => setClientPermissionUser(null);
+  }, [currentUser]);
 
   const applySession = useCallback(async (session: { access_token: string; user: { id: string; email?: string | null } } | null) => {
     if (!session) {

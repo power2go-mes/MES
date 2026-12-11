@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { QuarantineRecord } from '../../types';
+import { RetryState } from '../common/RetryState';
 import {
   AlertOctagon,
   ShieldAlert,
@@ -17,13 +19,15 @@ import {
 } from 'lucide-react';
 
 export const QuarantineView: React.FC = () => {
-  const { addNotification, triggerRefresh, refreshKey } = useApp();
+  const { addNotification, triggerRefresh, refreshKey, confirmAction } = useApp();
+  const { hasPermission } = useAuth();
 
   const [records, setRecords] = useState<QuarantineRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'DAMAGE' | 'REUSABLE'>('DAMAGE');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionLoading, setActionLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Scrap modal state
   const [showQuarantineModal, setShowQuarantineModal] = useState(false);
@@ -42,6 +46,7 @@ export const QuarantineView: React.FC = () => {
 
   const loadQuarantine = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const raw: any = await api.getQuarantineRecords();
       // Normalize API response: handle {records: [...]}, {data: [...]}, or [...]
@@ -55,14 +60,20 @@ export const QuarantineView: React.FC = () => {
       setSelectedIds([]);
     } catch (err) {
       console.error('Failed to load damage items', err);
-      setRecords([]);
+      setLoadError(err instanceof Error ? err.message : 'Could not load quarantine records.');
     } finally {
       setLoading(false);
     }
   };
 
+  if (loadError && !records.length) return <RetryState title="Quarantine unavailable" message={loadError} onRetry={loadQuarantine} />;
+
   const handleCreateQuarantine = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('MANAGE_INVENTORY')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to quarantine inventory.');
+      return;
+    }
     if (!entitySerial.trim() || !reason.trim()) return;
 
     setActionLoading(true);
@@ -104,10 +115,14 @@ export const QuarantineView: React.FC = () => {
   };
 
   const applyBulkDisposition = async (disposition: 'RELEASE_APPROVED' | 'SCRAP') => {
+    if (!hasPermission('MANAGE_INVENTORY')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to resolve quarantine records.');
+      return;
+    }
     const selectedRecords = records.filter(record => selectedIds.includes(record.id));
     if (selectedRecords.length === 0) return;
     const label = disposition === 'RELEASE_APPROVED' ? 'reusable' : 'damaged';
-    if (!window.confirm(`Mark ${selectedRecords.length} selected item(s) as ${label}?`)) return;
+    if (!await confirmAction('Update quarantine?', `Mark ${selectedRecords.length} selected item(s) as ${label}?`, 'Continue')) return;
 
     setActionLoading(true);
     try {
@@ -130,6 +145,10 @@ export const QuarantineView: React.FC = () => {
 
   const submitResolve = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasPermission('MANAGE_INVENTORY')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to resolve quarantine records.');
+      return;
+    }
     if (!resolveTarget) return;
 
     setActionLoading(true);
@@ -160,11 +179,15 @@ export const QuarantineView: React.FC = () => {
 
   const removeCellFromReview = async (record: QuarantineRecord) => {
     if (record.entityType !== 'CELL') return;
+    if (!hasPermission('MANAGE_INVENTORY')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to remove quarantine records.');
+      return;
+    }
     const isReusable = isReusableRecord(record);
     const message = isReusable
       ? `Remove reusable cell ${record.entitySerial} from scrap review? The cell will remain in inventory.`
       : `Permanently delete scrap cell ${record.entitySerial}? This cannot be undone.`;
-    if (!window.confirm(message)) return;
+    if (!await confirmAction('Resolve quarantine?', message, 'Resolve')) return;
     setActionLoading(true);
     try {
       await api.removeQuarantineCell(record.id);
@@ -178,6 +201,10 @@ export const QuarantineView: React.FC = () => {
   };
 
   const removeSelectedCellsFromReview = async () => {
+    if (!hasPermission('MANAGE_INVENTORY')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to remove quarantine records.');
+      return;
+    }
     const selectedRecords = records.filter(record => selectedIds.includes(record.id) && record.entityType === 'CELL');
     if (selectedRecords.length === 0) return;
     const reusableSelected = selectedRecords.filter(isReusableRecord).length;
@@ -186,7 +213,7 @@ export const QuarantineView: React.FC = () => {
       reusableSelected > 0 ? `${reusableSelected} reusable cell(s) from review` : '',
       scrapSelected > 0 ? `${scrapSelected} damaged cell(s) permanently` : '',
     ].filter(Boolean).join(' and ');
-    if (!window.confirm(`Remove ${summary}?`)) return;
+    if (!await confirmAction('Remove quarantine record?', `Remove ${summary}?`, 'Remove')) return;
 
     setActionLoading(true);
     try {

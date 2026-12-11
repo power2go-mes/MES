@@ -12,6 +12,7 @@ import { Sidebar } from './components/common/Sidebar';
 import LoginPage from './components/auth/LoginPage';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 import { APP_CACHE_RETENTION_MS, cleanupDashboardStatsCache } from './lib/appCacheCleanup';
+import { isAdministrator, isExecutiveOrInventoryManager } from './lib/roleChecks';
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then(module => ({ default: module.DashboardView })));
 const CEOMonitoringView = lazy(() => import('./components/dashboard/CEOMonitoringView').then(module => ({ default: module.CEOMonitoringView })));
@@ -41,7 +42,6 @@ const AppContent: React.FC = () => {
   const { activeView, setActiveView, sidebarOpen, setSidebarOpen, notifications, dismissNotification } = useApp();
   const { isAuthenticated, authLoading, currentUser, hasPermission } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [visitedViews, setVisitedViews] = useState<NavView[]>(() => [activeView]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -64,13 +64,9 @@ const AppContent: React.FC = () => {
     setSidebarOpen(false);
     setMobileNavOpen(false);
   };
-  const canManageUsers = hasPermission('security.view') || currentUser?.roleId === 'role-admin' || currentUser?.role === 'admin';
-  const isCeo = currentUser?.roleId === 'role-ceo' || currentUser?.role === 'ceo' || currentUser?.roleId === 'role-inventory-manager' || currentUser?.role === 'inventory-manager';
+  const canManageUsers = hasPermission('security.view') || isAdministrator(currentUser);
+  const isCeo = isExecutiveOrInventoryManager(currentUser);
   const effectiveView: NavView = activeView;
-
-  useEffect(() => {
-    setVisitedViews(previous => previous.includes(effectiveView) ? previous : [...previous, effectiveView]);
-  }, [effectiveView]);
 
   // If auth is still loading (initial check in progress), show studio loader
   if (authLoading) {
@@ -94,11 +90,11 @@ const AppContent: React.FC = () => {
   const renderView = (view: NavView) => {
     switch (view) {
       case 'dashboard':
-        return <DashboardView />;
+        return hasPermission('dashboard.view') ? <DashboardView /> : <CEOMonitoringView />;
       case 'ceo-monitoring':
         return <CEOMonitoringView />;
       case 'floor-monitoring':
-        return <FloorMonitoringView />;
+        return hasPermission('production_flow.view') ? <FloorMonitoringView /> : <CEOMonitoringView />;
       case 'production-flow':
         return <ProductionFlowView />;
       case 'container-floor':
@@ -120,7 +116,7 @@ const AppContent: React.FC = () => {
       case 'inventory':
         return <InventoryView />;
       case 'issued':
-        return <IssuedView />;
+        return (hasPermission('inventory_batteries.view') || hasPermission('inventory_racks.view') || hasPermission('warehouse.view') || isCeo) ? <IssuedView /> : <CEOMonitoringView />;
       case 'traceability':
         return <TraceabilityView />;
       case 'quarantine':
@@ -172,14 +168,9 @@ const AppContent: React.FC = () => {
               </div>
             }
           >
-            {visitedViews.map(view => (
-              <div
-                key={view}
-                className={view === effectiveView ? `flex-1 flex flex-col min-h-0 ${view === 'floor-monitoring' ? '' : 'animate-page-enter'}` : 'hidden'}
-              >
-                {renderView(view)}
-              </div>
-            ))}
+            <div className={`flex-1 flex flex-col min-h-0 ${effectiveView === 'floor-monitoring' ? '' : 'animate-page-enter'}`}>
+              {renderView(effectiveView)}
+            </div>
           </Suspense>
         </main>
       </div>

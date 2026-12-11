@@ -52,7 +52,7 @@ export const IssueModal: React.FC<IssueModalProps> = ({
   onSuccess,
 }) => {
   const { currentUser } = useAuth();
-  const { addNotification } = useApp();
+  const { addNotification, confirmAction } = useApp();
 
   const [person, setPerson] = useState('');
   const [department, setDepartment] = useState('');
@@ -240,7 +240,7 @@ export const IssueModal: React.FC<IssueModalProps> = ({
   };
 
   const handleReturnSubmit = async () => {
-    if (!window.confirm(`Are you sure you want to return ${serialNumber} back to standard stock?`)) {
+    if (!await confirmAction('Return to stock?', `Return ${serialNumber} back to standard stock?`, 'Return')) {
       return;
     }
 

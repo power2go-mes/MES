@@ -60,6 +60,8 @@ interface AppContextType {
   triggerRefresh: () => void;
   quickSearchQuery: string;
   setQuickSearchQuery: (q: string) => void;
+  confirmAction: (title: string, message: string, confirmLabel?: string) => Promise<boolean>;
+  promptAction: (title: string, message: string, initialValue?: string, confirmLabel?: string) => Promise<string | null>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -129,6 +131,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const notificationTimers = useRef<Set<number>>(new Set());
   const [refreshKey, setRefreshKey] = useState<number>(0);
   const [quickSearchQuery, setQuickSearchQuery] = useState<string>('');
+  const [confirmation, setConfirmation] = useState<{ title: string; message: string; confirmLabel: string; input?: string; resolve: (value: any) => void } | null>(null);
+
+  const confirmAction = useCallback((title: string, message: string, confirmLabel = 'Confirm') => new Promise<boolean>(resolve => {
+    setConfirmation({ title, message, confirmLabel, resolve });
+  }), []);
+  const promptAction = useCallback((title: string, message: string, initialValue = '', confirmLabel = 'Save') => new Promise<string | null>(resolve => {
+    setConfirmation({ title, message, confirmLabel, input: initialValue, resolve });
+  }), []);
 
   const navigateToView = useCallback((view: NavView) => {
     setActiveView(currentView => {
@@ -199,6 +209,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     triggerRefresh,
     quickSearchQuery,
     setQuickSearchQuery,
+    confirmAction,
+    promptAction,
   }), [
     activeView,
     viewHistory,
@@ -219,6 +231,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshKey,
     triggerRefresh,
     quickSearchQuery,
+    confirmAction,
+    promptAction,
   ]);
 
   return (
@@ -226,6 +240,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={contextValue}
     >
       {children}
+      {confirmation && <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <h2 id="confirm-title" className="text-base font-black text-slate-900">{confirmation.title}</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">{confirmation.message}</p>
+          {confirmation.input !== undefined && <input autoFocus defaultValue={confirmation.input} id="confirm-input" className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />}
+          <div className="mt-6 flex justify-end gap-2">
+            <button type="button" onClick={() => { confirmation.resolve(confirmation.input !== undefined ? null : false); setConfirmation(null); }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
+            <button type="button" onClick={() => { const input = document.getElementById('confirm-input') as HTMLInputElement | null; confirmation.resolve(confirmation.input !== undefined ? (input?.value ?? '') : true); setConfirmation(null); }} className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white">{confirmation.confirmLabel}</button>
+          </div>
+        </div>
+      </div>}
     </AppContext.Provider>
   );
 };

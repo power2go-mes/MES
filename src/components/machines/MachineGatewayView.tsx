@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { RetryState } from '../common/RetryState';
 import { MachineStation } from '../../types';
 import {
   Cpu,
@@ -22,6 +23,7 @@ export const MachineGatewayView: React.FC = () => {
 
   const [machines, setMachines] = useState<MachineStation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadMachines();
@@ -29,17 +31,26 @@ export const MachineGatewayView: React.FC = () => {
 
   const loadMachines = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.getMachines();
       setMachines(res);
     } catch (err) {
-      console.error('Failed to load machines', err);
+      const message = err instanceof Error ? err.message : 'Failed to load machines.';
+      setLoadError(message);
+      addNotification('error', 'Machine data unavailable', message);
     } finally {
       setLoading(false);
     }
   };
 
+  if (loadError) return <RetryState title="Machine data unavailable" message={loadError} onRetry={loadMachines} />;
+
   const handleStatusToggle = async (machineId: string, currentStatus: string) => {
+    if (!hasPermission('machines.edit')) {
+      addNotification('error', 'Permission denied', 'You do not have permission to change machine status.');
+      return;
+    }
     const nextStatus = currentStatus === 'ONLINE' ? 'OFFLINE' : 'ONLINE';
     try {
       await api.toggleMachineStatus(machineId, nextStatus as any);
