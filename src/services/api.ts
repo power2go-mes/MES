@@ -1475,7 +1475,6 @@ export const api = {
           moduleAssembly: modulesForDay.length,
           laserWelding: modulesForDay.filter((module: any) => Boolean(module.welding_result_json?.status || module.weldingResult?.status)).length,
           packAssembled: batteriesForDay.filter((battery: any) => ['ASSEMBLY', 'RELEASED', 'FINISHED', 'DISPATCHED', 'WAREHOUSE'].some((status) => String(battery.status || battery.lifecycle_status || '').toUpperCase().includes(status))).length,
-          packEnteredSoftware: batteriesForDay.length,
           kwh: batteriesForDay.reduce((total: number, battery: any) => total + Number(battery.product_templates?.capacity_kwh || 0), 0),
         };
       });
@@ -1487,7 +1486,7 @@ export const api = {
         const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - 365 + Math.floor(index / 24)); date.setHours(index % 24);
         const label = date.toISOString().slice(0, 10); const hour = date.getHours();
         const modulesForHour = moduleHourlyCounts.get(`${label}:${hour}`) || { total: 0, welded: 0 }; const batteriesForHour = batteryHourlyCounts.get(`${label}:${hour}`) || { total: 0, kwh: 0 };
-        return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, packEnteredSoftware: batteriesForHour.total, kwh: batteriesForHour.kwh };
+        return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, kwh: batteriesForHour.kwh };
       });
       const isAvailableController = (controller: any, linkedIds: Set<string>, id: string) => (
         String(controller.status || '').toUpperCase() === 'AVAILABLE'
