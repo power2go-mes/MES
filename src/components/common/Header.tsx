@@ -91,13 +91,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenNavigation, onToggleSideba
           <ArrowLeft className="h-4 w-4" />
           <span className="text-xs font-semibold">Back</span>
         </button>
-        <div className="order-last flex w-full min-w-0 flex-1 md:order-none md:max-w-2xl lg:max-w-3xl">
+        <div className="header-search order-last flex w-full min-w-0 flex-1 md:order-none md:max-w-2xl lg:max-w-3xl">
           <form onSubmit={handleSearch} className="relative w-full">
           <input
             type="text"
             value={quickSearchQuery}
             onChange={e => setQuickSearchQuery(e.target.value)}
-            placeholder="Scan / Search Cell, Module, Battery Serial..."
+            placeholder="Search serial or scan..."
             className="h-10 w-full min-w-0 pl-9 pr-[7.25rem] text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all text-slate-800 placeholder-slate-400 font-sans"
           />
           <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-3" />

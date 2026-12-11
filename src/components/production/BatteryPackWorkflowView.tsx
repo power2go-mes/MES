@@ -589,7 +589,7 @@ export const BatteryPackWorkflowView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 p-4 md:p-6 overflow-y-auto bg-slate-50">
+    <div className="pack-workflow-page flex-1 p-4 md:p-6 overflow-y-auto bg-slate-50">
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Studio Header Card */}
         <header className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">

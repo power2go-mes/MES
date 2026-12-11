@@ -304,7 +304,7 @@ export const VisualBatteryBuilder: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 p-4 md:p-8 overflow-y-auto bg-slate-50">
+    <div className="battery-builder-page flex-1 p-4 md:p-8 overflow-y-auto bg-slate-50">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="flex justify-between items-end">
           <div>

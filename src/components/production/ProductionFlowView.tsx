@@ -81,7 +81,7 @@ export const ProductionFlowView: React.FC = () => {
   const { setActiveView, setActiveBatteryId, setBatteryBuilderEditRequested } = useApp();
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-8">
+      <div className="production-flow-page flex-1 overflow-y-auto bg-slate-50 p-4 md:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
         <header className="rounded-2xl bg-slate-950 p-6 text-white shadow-sm md:p-8">
           <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">

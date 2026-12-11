@@ -451,7 +451,7 @@ export const RackAssemblyView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-8">
+    <div className="rack-assembly-page flex-1 overflow-y-auto bg-slate-50 p-4 md:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
 
         {/* Wizard Header Bar */}

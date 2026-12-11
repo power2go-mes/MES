@@ -151,7 +151,7 @@ export const ProductionPlanningView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto">
+    <div className="production-planning-page flex-1 p-6 space-y-6 overflow-y-auto max-w-7xl mx-auto">
       {/* Top Banner */}
       <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

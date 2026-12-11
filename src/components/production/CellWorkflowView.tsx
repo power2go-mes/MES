@@ -311,7 +311,7 @@ export const CellWorkflowView: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 p-4 md:p-8 overflow-y-auto bg-slate-50">
+    <div className="cell-workflow-page flex-1 p-4 md:p-8 overflow-y-auto bg-slate-50">
       <div className="max-w-6xl mx-auto space-y-6">
 
         {/* Phase Header & Step Navigation */}

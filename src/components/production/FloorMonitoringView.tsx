@@ -175,7 +175,7 @@ const FloorMonitoringView: React.FC = () => {
   const rows = [0, 1, 2].map((row) => FLOOR_MONITORING_STATIONS.slice(row * 3, row * 3 + 3));
 
   return (
-    <div ref={pageRef} className={`floor-monitoring-page min-h-0 flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-4 xl:p-5 ${fullscreenFallback || isFullscreen ? 'fixed inset-0 z-[100] h-[100dvh] w-screen overflow-auto' : ''}`}>
+    <div ref={pageRef} className={`floor-monitoring-page production-screen min-h-0 flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-4 xl:p-5 ${fullscreenFallback || isFullscreen ? 'fixed inset-0 z-[100] h-[100dvh] w-screen overflow-auto' : ''}`}>
       <div className={`mx-auto space-y-3.5 ${isFullscreen || fullscreenFallback ? 'max-w-[3000px] 2xl:space-y-3 2xl:p-2 min-[2500px]:space-y-5' : 'max-w-[1800px]'}`}>
         <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-3">

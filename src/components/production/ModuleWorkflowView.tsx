@@ -297,7 +297,7 @@ export const ModuleWorkflowView: React.FC = () => {
   const stageStep = draftModule ? 3 : selectedCells.length > 0 ? 2 : 1;
 
   return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-6">
+    <div className="module-workflow-page flex-1 overflow-y-auto bg-slate-50 p-4 md:p-6">
       <div className="mx-auto max-w-6xl space-y-6">
         {/* Studio Header */}
         <header className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">

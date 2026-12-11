@@ -1076,7 +1076,7 @@ export const InventoryView: React.FC = () => {
         }).filter(bucket => bucket.label);
 
         return (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="inventory-status-strip flex flex-wrap items-center gap-3">
             <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-semibold border border-slate-200">
               <button
                 onClick={() => setStatusFilter('')}
@@ -1104,7 +1104,7 @@ export const InventoryView: React.FC = () => {
       {/* CELLS — Used / All toggle + summary tiles */}
       {activeTab === 'CELLS' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inventory-status-strip flex flex-wrap items-center justify-between gap-3">
             <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-semibold border border-slate-200">
               <button
                 onClick={() => setStatusFilter('')}
