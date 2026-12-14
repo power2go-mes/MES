@@ -257,6 +257,8 @@ export const DashboardView: React.FC = () => {
   const monthStart = new Date(`${selectedProductionMonth}-01T00:00:00`); const monthDays = Number.isNaN(monthStart.getTime()) ? 0 : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const chartMonth = Array.from({ length: monthDays }, (_, index) => { const day = `${selectedProductionMonth}-${String(index + 1).padStart(2, '0')}`; const source = dailyProductionTrend.find((point: any) => String(point.label) === day) || {}; return { label: day, moduleAssembly: Number(source.moduleAssembly) || 0, laserWelding: Number(source.laserWelding) || 0, packAssembled: Number(source.packAssembled) || 0, kwh: Number(source.kwh) || 0 }; });
   const chartProduction = productionMode === 'day' ? hourlyProduction : chartMonth;
+  const today = new Date().toISOString().slice(0, 10);
+  const tableProduction = productionMode === 'day' ? chartProduction : chartProduction.filter((row: any) => selectedProductionMonth !== today.slice(0, 7) || String(row.label) <= today);
   const productionSeries = [
     ['moduleAssembly', '#1687D9', 'Module assembly'],
     ['laserWelding', '#63D3EA', 'Laser welding'],
@@ -332,7 +334,7 @@ export const DashboardView: React.FC = () => {
                 </div>
               </div>}
             </div>
-            {chartProduction.length > 0 && <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+            {tableProduction.length > 0 && <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
               <table className="min-w-[640px] w-full border-collapse text-left text-[11px] sm:text-xs">
                 <caption className="sr-only">Production chart data</caption>
                 <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-500">
@@ -345,7 +347,7 @@ export const DashboardView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white text-slate-700">
-                  {chartProduction.map((row: any) => <tr key={`table-${row.label}`} className="hover:bg-slate-50">
+                  {tableProduction.map((row: any) => <tr key={`table-${row.label}`} className="hover:bg-slate-50">
                     <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-900">{productionMode === 'day' ? row.label : String(row.label).slice(8)}</td>
                     <td className="px-3 py-2">{Number(row.moduleAssembly) || 0}</td>
                     <td className="px-3 py-2">{Number(row.laserWelding) || 0}</td>
