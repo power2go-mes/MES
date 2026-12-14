@@ -1470,23 +1470,27 @@ export const api = {
       const dailyProductionTrend = trendDays.map(label => {
         const modulesForDay = (liveModules || []).filter((module: any) => String(module.created_at || '').slice(0, 10) === label);
         const batteriesForDay = (liveBatteries || []).filter((battery: any) => String(battery.created_at || '').slice(0, 10) === label);
+        const racksForDay = (liveRacks || []).filter((rack: any) => String(rack.created_at || '').slice(0, 10) === label);
         return {
           label,
           moduleAssembly: modulesForDay.length,
           laserWelding: modulesForDay.filter((module: any) => Boolean(module.welding_result_json?.status || module.weldingResult?.status)).length,
           packAssembled: batteriesForDay.filter((battery: any) => ['ASSEMBLY', 'RELEASED', 'FINISHED', 'DISPATCHED', 'WAREHOUSE'].some((status) => String(battery.status || battery.lifecycle_status || '').toUpperCase().includes(status))).length,
+          rackAssembled: racksForDay.length,
           kwh: batteriesForDay.reduce((total: number, battery: any) => total + Number(battery.product_templates?.capacity_kwh || 0), 0),
         };
       });
       const moduleHourlyCounts = new Map<string, { total: number; welded: number }>();
       const batteryHourlyCounts = new Map<string, { total: number; kwh: number }>();
+      const rackHourlyCounts = new Map<string, number>();
       (liveModules || []).forEach((module: any) => { const value = new Date(module.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = moduleHourlyCounts.get(key) || { total: 0, welded: 0 }; current.total += 1; if (module.welding_result_json?.status) current.welded += 1; moduleHourlyCounts.set(key, current); });
       (liveBatteries || []).forEach((battery: any) => { const value = new Date(battery.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = batteryHourlyCounts.get(key) || { total: 0, kwh: 0 }; current.total += 1; current.kwh += Number(battery.product_templates?.capacity_kwh || 0); batteryHourlyCounts.set(key, current); });
+      (liveRacks || []).forEach((rack: any) => { const value = new Date(rack.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; rackHourlyCounts.set(key, (rackHourlyCounts.get(key) || 0) + 1); });
       const productionHourlyTrend = Array.from({ length: 366 * 24 }, (_, index) => {
         const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - 365 + Math.floor(index / 24)); date.setHours(index % 24);
         const label = date.toISOString().slice(0, 10); const hour = date.getHours();
         const modulesForHour = moduleHourlyCounts.get(`${label}:${hour}`) || { total: 0, welded: 0 }; const batteriesForHour = batteryHourlyCounts.get(`${label}:${hour}`) || { total: 0, kwh: 0 };
-        return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, kwh: batteriesForHour.kwh };
+        return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, rackAssembled: rackHourlyCounts.get(`${label}:${hour}`) || 0, kwh: batteriesForHour.kwh };
       });
       const isAvailableController = (controller: any, linkedIds: Set<string>, id: string) => (
         String(controller.status || '').toUpperCase() === 'AVAILABLE'

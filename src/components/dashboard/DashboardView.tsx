@@ -252,10 +252,10 @@ export const DashboardView: React.FC = () => {
   const selectedDayHourly = (Array.isArray(stats.productionHourlyTrend) ? stats.productionHourlyTrend : []).filter((point: any) => String(point.label) === selectedProductionDay);
   const hourlyProduction = Array.from({ length: 24 }, (_, hour) => {
     const point = selectedDayHourly.find((item: any) => Number(item.hour) === hour) || {};
-    return { ...point, label: `${String(hour).padStart(2, '0')}:00`, hour, moduleAssembly: Number(point.moduleAssembly) || 0, laserWelding: Number(point.laserWelding) || 0, packAssembled: Number(point.packAssembled) || 0, kwh: Number(point.kwh) || 0 };
+    return { ...point, label: `${String(hour).padStart(2, '0')}:00`, hour, moduleAssembly: Number(point.moduleAssembly) || 0, laserWelding: Number(point.laserWelding) || 0, packAssembled: Number(point.packAssembled) || 0, rackAssembled: Number(point.rackAssembled) || 0, kwh: Number(point.kwh) || 0 };
   });
   const monthStart = new Date(`${selectedProductionMonth}-01T00:00:00`); const monthDays = Number.isNaN(monthStart.getTime()) ? 0 : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
-  const chartMonth = Array.from({ length: monthDays }, (_, index) => { const day = `${selectedProductionMonth}-${String(index + 1).padStart(2, '0')}`; const source = dailyProductionTrend.find((point: any) => String(point.label) === day) || {}; return { label: day, moduleAssembly: Number(source.moduleAssembly) || 0, laserWelding: Number(source.laserWelding) || 0, packAssembled: Number(source.packAssembled) || 0, kwh: Number(source.kwh) || 0 }; });
+  const chartMonth = Array.from({ length: monthDays }, (_, index) => { const day = `${selectedProductionMonth}-${String(index + 1).padStart(2, '0')}`; const source = dailyProductionTrend.find((point: any) => String(point.label) === day) || {}; return { label: day, moduleAssembly: Number(source.moduleAssembly) || 0, laserWelding: Number(source.laserWelding) || 0, packAssembled: Number(source.packAssembled) || 0, rackAssembled: Number(source.rackAssembled) || 0, kwh: Number(source.kwh) || 0 }; });
   const chartProduction = productionMode === 'day' ? hourlyProduction : chartMonth;
   const today = new Date().toISOString().slice(0, 10);
   const tableProduction = productionMode === 'day' ? chartProduction : chartProduction.filter((row: any) => selectedProductionMonth !== today.slice(0, 7) || String(row.label) <= today);
@@ -263,6 +263,7 @@ export const DashboardView: React.FC = () => {
     ['moduleAssembly', '#1687D9', 'Module assembly'],
     ['laserWelding', '#63D3EA', 'Laser welding'],
     ['packAssembled', '#F9DF0A', 'Pack assembled'],
+    ['rackAssembled', '#16A34A', 'Rack assembled'],
     ['kwh', '#7046C8', 'kWh'],
   ] as const;
   const groupedMax = Math.max(1, ...chartProduction.map((row: any) => Math.max(...productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key]) => Number(row[key]) || 0))));
@@ -343,6 +344,7 @@ export const DashboardView: React.FC = () => {
                     <th className="whitespace-nowrap px-3 py-2.5">Module assembly</th>
                     <th className="whitespace-nowrap px-3 py-2.5">Laser welding</th>
                     <th className="whitespace-nowrap px-3 py-2.5">Pack assembled</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">Rack assembled</th>
                     <th className="whitespace-nowrap px-3 py-2.5">kWh</th>
                   </tr>
                 </thead>
@@ -352,6 +354,7 @@ export const DashboardView: React.FC = () => {
                     <td className="px-3 py-2">{Number(row.moduleAssembly) || 0}</td>
                     <td className="px-3 py-2">{Number(row.laserWelding) || 0}</td>
                     <td className="px-3 py-2">{Number(row.packAssembled) || 0}</td>
+                    <td className="px-3 py-2">{Number(row.rackAssembled) || 0}</td>
                     <td className="px-3 py-2">{Number(row.kwh) || 0}</td>
                   </tr>)}
                 </tbody>
