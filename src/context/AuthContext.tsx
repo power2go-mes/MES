@@ -19,7 +19,9 @@ export interface AuthContextValue {
   isLoading: boolean;
   pendingToken: string | null;
   error: string | null;
+  profileError: string | null;
   login: (identifier: string, password: string) => Promise<{ success: boolean; error?: string; pendingToken?: string }>;
+  retryProfile: () => Promise<boolean>;
   verifyOtp: (token: string, otp: string) => Promise<{ success: boolean; error?: string }>;
   resendOtp: (token: string) => Promise<{ resendInSec?: number; error?: string; message?: string }>;
   logout: () => Promise<{ error?: string | null }>;
@@ -29,32 +31,46 @@ export interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-function mapProfile(authUser: { id: string; email?: string | null }, profile: any | null): User {
-  const email = profile?.email || authUser.email || '';
-  const roleId = profile?.role_id || 'role-operator';
+function mapProfile(authUser: { id: string; email?: string | null }, profile: any): User {
+  const email = profile.email || authUser.email || '';
+  const roleId = profile.role_id;
   return {
     id: authUser.id,
-    name: profile?.full_name || email.split('@')[0] || 'Operator',
-    username: profile?.username || email.split('@')[0] || 'operator',
+    name: profile.full_name || email.split('@')[0] || 'Operator',
+    username: profile.username || email.split('@')[0] || 'operator',
     email,
     roleId,
     role: roleId.replace(/^role-/, ''),
-    permissions: Array.isArray(profile?.role?.permissions) ? profile.role.permissions : [],
-    badgeId: profile?.badge_id || '',
-    status: profile?.status || 'ACTIVE',
+    permissions: Array.isArray(profile.role?.permissions) ? profile.role.permissions : [],
+    badgeId: profile.badge_id || '',
+    status: profile.status,
   };
 }
 
 async function loadProfile(userId: string, authUser: { id: string; email?: string | null }): Promise<User> {
-  if (!supabase) return mapProfile(authUser, null);
-  const { data } = await supabase
+  if (!supabase) throw new Error('MES authentication is unavailable. Please sign in again.');
+  const { data, error } = await supabase
     .from('profiles')
     .select('*, role:roles(id, name, description, status, role_permissions(permission_id))')
     .eq('id', userId)
     .maybeSingle();
-  const profile = data
-    ? { ...data, role: { ...data.role, permissions: (data.role?.role_permissions || []).map((grant: any) => grant.permission_id) } }
-    : data;
+  if (error) {
+    console.error('MES profile lookup failed.', error);
+    throw new Error('MES could not load your profile. Check your connection and retry.');
+  }
+  if (!data) {
+    throw new Error('Your account does not have a MES profile. Contact your MES administrator.');
+  }
+  if (typeof data.role_id !== 'string' || !data.role_id.trim()) {
+    throw new Error('Your MES profile has no assigned role. Contact your MES administrator.');
+  }
+  if (data.status !== 'ACTIVE' && data.status !== 'INACTIVE') {
+    throw new Error('Your MES profile has an invalid account status. Contact your MES administrator.');
+  }
+  const profile = {
+    ...data,
+    role: { ...data.role, permissions: (data.role?.role_permissions || []).map((grant: any) => grant.permission_id) },
+  };
   return mapProfile(authUser, profile);
 }
 
@@ -73,8 +89,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [subStore, setSubStore] = useState<{ unsubscribe: () => void } | null>(null);
   const lastAppliedSession = useRef<string | null>(null);
+  const pendingSessionApplication = useRef<{ key: string; promise: Promise<void> } | null>(null);
 
   const isAuthenticated = !!currentUser;
   const state: AuthState = authLoading ? 'AUTH_LOADING' : isAuthenticated ? 'AUTHENTICATED' : 'UNAUTHENTICATED';
@@ -87,23 +105,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const applySession = useCallback(async (session: { access_token: string; user: { id: string; email?: string | null } } | null) => {
     if (!session) {
       lastAppliedSession.current = null;
+      pendingSessionApplication.current = null;
       setAccessToken(null);
       setCurrentUser(null);
+      setProfileError(null);
       return;
     }
     const sessionKey = `${session.user.id}:${session.access_token}`;
     if (lastAppliedSession.current === sessionKey) return;
-    lastAppliedSession.current = sessionKey;
+    if (pendingSessionApplication.current?.key === sessionKey) {
+      await pendingSessionApplication.current.promise;
+      return;
+    }
     setAccessToken(session.access_token);
-    const mapped = await loadProfile(session.user.id, session.user);
-    if (typeof window !== 'undefined') {
+    const application = (async () => {
       try {
-        window.localStorage.setItem('p2g_activeView', JSON.stringify('ceo-monitoring'));
-      } catch {
-        // Ignore storage errors
+        const mapped = await loadProfile(session.user.id, session.user);
+        if (pendingSessionApplication.current?.key !== sessionKey) return;
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem('p2g_activeView', JSON.stringify('ceo-monitoring'));
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        setCurrentUser(mapped);
+        setProfileError(null);
+        lastAppliedSession.current = sessionKey;
+      } catch (sessionError) {
+        if (pendingSessionApplication.current?.key === sessionKey) {
+          setAccessToken(null);
+          setCurrentUser(null);
+          setProfileError(sessionError instanceof Error
+            ? sessionError.message
+            : 'MES could not load your profile. Check your connection and retry.');
+        }
+        throw sessionError;
+      }
+    })();
+    pendingSessionApplication.current = { key: sessionKey, promise: application };
+    try {
+      await application;
+    } finally {
+      if (pendingSessionApplication.current?.key === sessionKey) {
+        pendingSessionApplication.current = null;
       }
     }
-    setCurrentUser(mapped);
   }, []);
 
   useEffect(() => {
@@ -113,18 +160,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const boot = async () => {
       try {
         if (supabase) {
-          const { data: sessionData } = await supabase.auth.getSession();
+          const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
           if (cancelled) return;
-          if (sessionData.session) {
-            await applySession(sessionData.session);
-            return;
-          }
-          setCurrentUser(null);
+          await applySession(sessionData.session);
           return;
         }
-        setCurrentUser(null);
-      } catch {
-        if (!cancelled) setCurrentUser(null);
+        await applySession(null);
+      } catch (bootError) {
+        if (!cancelled) {
+          setCurrentUser(null);
+          setAccessToken(null);
+          console.error('MES could not restore the authenticated session.', bootError);
+          setError('MES could not verify your session. Please sign in again.');
+        }
       } finally {
         if (!cancelled) setAuthLoading(false);
       }
@@ -136,12 +185,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (supabase) {
       const sub = supabase.auth.onAuthStateChange((event, session) => {
         if (cancelled) return;
-        if (!session) {
-          setAccessToken(null);
-          setCurrentUser(null);
-          return;
-        }
-        void applySession(session);
+        void applySession(session).catch(sessionError => {
+          console.error('MES session could not be initialized.', sessionError);
+        });
       });
 
       // Store unsubscribe for cleanup - use a ref pattern via setSubStore
@@ -162,6 +208,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (identifier: string, password: string) => {
     setIsLoading(true);
     setError(null);
+    setProfileError(null);
     try {
       if (!supabase) {
         const message = 'Authentication is unavailable because Supabase is not configured.';
@@ -189,6 +236,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
     }
   };
+
+  const retryProfile = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      if (!supabase) {
+        throw new Error('MES authentication is unavailable. Please sign in again.');
+      }
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) {
+        console.error('MES session lookup failed while retrying profile load.', sessionError);
+        throw new Error('MES could not verify your session. Please sign in again.');
+      }
+      if (!data.session) {
+        setAccessToken(null);
+        setCurrentUser(null);
+        throw new Error('Your sign-in has expired. Please sign in again.');
+      }
+      lastAppliedSession.current = null;
+      await applySession(data.session);
+      return true;
+    } catch (retryError) {
+      setProfileError(retryError instanceof Error
+        ? retryError.message
+        : 'MES could not load your profile. Check your connection and retry.');
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [applySession]);
 
   const verifyOtp = async (token: string, otp: string) => {
     setIsLoading(true);
@@ -251,6 +328,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentUser(null);
       setPendingToken(null);
       setPendingEmail(null);
+      setProfileError(null);
+      setError(null);
       return { error: null };
     } catch (err: any) {
       if (typeof window !== 'undefined') {
@@ -286,7 +365,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isLoading,
       pendingToken,
       error,
+      profileError,
       login,
+      retryProfile,
       verifyOtp,
       resendOtp,
       logout,
@@ -298,7 +379,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return () => {};
       },
     }),
-    [state, currentUser, isAuthenticated, authLoading, isLoading, pendingToken, error, hasPermission, subStore]
+    [state, currentUser, isAuthenticated, authLoading, isLoading, pendingToken, error, profileError, login, retryProfile, verifyOtp, resendOtp, logout, hasPermission, subStore]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

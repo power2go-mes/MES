@@ -26,12 +26,16 @@ const LoginPage: React.FC = () => {
     isLoading,
     currentUser,
     pendingToken,
+    profileError,
+    retryProfile,
+    logout,
   } = useAuth();
 
   const [identifier, setIdentifier] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  const [profileActionError, setProfileActionError] = useState<string>('');
   const [otpValues, setOtpValues] = useState<string[]>(['', '', '', '', '', '']);
   const [verifyingOtp, setVerifyingOtp] = useState<boolean>(false);
   const [resendCooldown, setResendCooldown] = useState<number | null>(null);
@@ -112,6 +116,16 @@ const LoginPage: React.FC = () => {
     if (result.resendInSec) {
       setResendCooldown(result.resendInSec);
     }
+  };
+
+  const handleProfileSignOut = async () => {
+    setProfileActionError('');
+    const result = await logout();
+    if (result.error) {
+      setProfileActionError(`Could not sign out: ${result.error}`);
+      return;
+    }
+    setError('');
   };
 
   useEffect(() => {
@@ -206,7 +220,32 @@ const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          {error && (
+          {profileError && (
+            <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950" role="alert">
+              <p className="font-semibold">{profileError}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void retryProfile()}
+                  disabled={isLoading}
+                  className="rounded-lg bg-amber-900 px-3 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isLoading ? 'Retrying…' : 'Retry profile load'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleProfileSignOut()}
+                  disabled={isLoading}
+                  className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-bold text-amber-950 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Sign out
+                </button>
+              </div>
+              {profileActionError && <p className="mt-2 font-semibold text-red-800" role="status">{profileActionError}</p>}
+            </div>
+          )}
+
+          {error && !profileError && (
             <div className="mb-5 flex items-center gap-2.5 rounded-xl bg-red-950 text-white px-4 py-3 text-xs font-semibold animate-slide-up shadow-xs">
               <AlertCircle className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{error}</span>
