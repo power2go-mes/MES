@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { captureApplicationError } from '../lib/supabaseBrowser';
 
 export type NavView =
   | 'dashboard'
@@ -15,6 +16,7 @@ export type NavView =
   | 'inventory'
   | 'issued'
   | 'traceability'
+  | 'issues'
   | 'supplier'
   | 'products'
   | 'rack-shells'
@@ -163,6 +165,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const addNotification = useCallback((type: 'success' | 'error' | 'warning' | 'info', title: string, message: string) => {
+    if (type === 'error') {
+      captureApplicationError({
+        source: 'BROWSER',
+        code: 'UI_ERROR',
+        message: `${title}: ${message}`,
+        route: typeof window === 'undefined' ? null : window.location.pathname,
+      });
+    }
     const newNotif: AppNotification = {
       id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       type,

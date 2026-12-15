@@ -31,10 +31,6 @@ export const DashboardView: React.FC = () => {
   const [hoveredTrend, setHoveredTrend] = useState<{ label: string; value: number } | null>(null);
   const [moduleDailyTarget, setModuleDailyTarget] = useState(() => Number(window.localStorage.getItem('p2g_module_daily_target_v2') || 20));
   const [hiddenProductionSeries, setHiddenProductionSeries] = useState<string[]>([]);
-  const [hoveredProduction, setHoveredProduction] = useState<{ row: any; date: string } | null>(null);
-  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
-  const [chartZoom, setChartZoom] = useState(1);
-  const zoomFrame = useRef<number | null>(null);
   const [selectedProductionMonth, setSelectedProductionMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [productionMode, setProductionMode] = useState<'month' | 'day'>('month');
   const [selectedProductionDay, setSelectedProductionDay] = useState(() => new Date().toISOString().slice(0, 10));
@@ -138,12 +134,14 @@ export const DashboardView: React.FC = () => {
     value: Math.max(0, Number(row.value) || 0),
     color: packColors[index % packColors.length],
   }));
-  const rackCapacities = [25, 45, 60, 70, 75];
+  const rackCapacities = [25, 45, 60, 67.5, 75];
   const rackCountByCapacity = new Map<number, number>();
   (stats.rackStatusBuckets || []).forEach((row: any) => {
     (row.rackTypes || []).forEach((rackType: any) => {
       const match = String(rackType.rackType || '').match(/^(?:RACK|CABINET)_(\d+(?:\.\d+)?)KWH$/i);
-      const capacity = match ? Number(match[1]) : 0;
+      const rawCapacity = match ? Number(match[1]) : 0;
+      // RACK_70KWH is the legacy code for the 67.5 kWh cabinet.
+      const capacity = rawCapacity === 70 ? 67.5 : rawCapacity;
       if (capacity > 0) {
         rackCountByCapacity.set(capacity, (rackCountByCapacity.get(capacity) || 0) + Math.max(0, Number(rackType.value) || 0));
       }
@@ -153,7 +151,7 @@ export const DashboardView: React.FC = () => {
   const rackCapacityRows = allCapacities
     .filter(cap => rackCapacities.includes(cap) || (rackCountByCapacity.get(cap) || 0) > 0)
     .map(capacity => ({
-      label: `${capacity === 70 ? '67.5' : capacity} kWh ${capacity <= 25 ? 'rack' : 'cabinet'}`,
+      label: `${capacity} kWh ${capacity <= 25 ? 'rack' : 'cabinet'}`,
       value: rackCountByCapacity.get(capacity) || 0,
     }));
   const rackCountTotal = rackCapacityRows.reduce((sum, row) => sum + row.value, 0);
@@ -269,12 +267,6 @@ export const DashboardView: React.FC = () => {
   const groupedMax = Math.max(1, ...chartProduction.map((row: any) => Math.max(...productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key]) => Number(row[key]) || 0))));
   const axisMax = Math.max(10, Math.ceil(groupedMax / 10) * 10);
   const axisTicks = Array.from({ length: axisMax / 10 + 1 }, (_, index) => index * 10);
-  const handleChartWheel = (event: React.WheelEvent) => {
-    event.preventDefault(); event.stopPropagation();
-    if (zoomFrame.current !== null) return;
-    const direction = event.deltaY < 0 ? 0.1 : -0.1;
-    zoomFrame.current = window.requestAnimationFrame(() => { setChartZoom(current => Math.min(2.5, Math.max(1, Number((current + direction).toFixed(2))))); zoomFrame.current = null; });
-  };
   const exportProductionPdf = async () => {
     if (!productionChartRef.current) return;
     try {
@@ -313,7 +305,7 @@ export const DashboardView: React.FC = () => {
   };
 
   return (
-    <div className="dashboard-view flex-1 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
+    <div className="dashboard-view flex-1 bg-slate-50 px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1500px] space-y-5">
         {dataQuality?.status === 'partial' && <div role="status" className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><div className="text-xs"><p className="font-black">Some dashboard data is unavailable</p><p className="mt-1">{dataQuality.failedSections.join(', ')} could not be refreshed. Previous values may be stale.</p></div></div>}
         {loadError && <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"><span>Dashboard refresh failed. Existing values are still shown. {loadError}</span><button type="button" onClick={() => void loadStats()} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry</button></div>}
@@ -321,22 +313,13 @@ export const DashboardView: React.FC = () => {
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5">
-          <Panel eyebrow="Production" title="Production" action={<div className="flex flex-wrap items-center justify-end gap-2"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
+          <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
             <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
               <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-2 text-xs font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
-              {chartProduction.length === 0 ? <div className="grid h-56 place-items-center text-xs text-slate-400">No production data for this period</div> : <div className="w-full overflow-visible">
-                <div className="w-full">
-                  <div className="relative h-72 overflow-visible border-b border-l border-slate-200 pl-10 pb-8 sm:h-96 sm:pl-12" style={{ overscrollBehavior: 'none', touchAction: 'none' }} onWheelCapture={handleChartWheel}>
-                    <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">kWh</span>
-                    {axisTicks.map((tick) => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-10 -top-2 w-8 text-right text-[10px] leading-4 text-slate-400">{tick}</span></div>)}
-                    <div className="relative flex h-full gap-1 px-1 pt-2 sm:gap-2" style={{ width: `${chartZoom * 100}%` }} onWheel={event => { event.preventDefault(); event.stopPropagation(); setChartZoom(current => Math.min(2.5, Math.max(1, current + (event.deltaY < 0 ? 0.1 : -0.1)))); }}>{chartProduction.map((row: any) => <div key={row.label} className="group flex h-full min-w-0 flex-1 items-end justify-center gap-px sm:gap-0.5" onMouseEnter={event => { const box = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect(); if (box) setTooltipPosition({ x: Math.min(event.clientX - box.left + 12, 520), y: Math.min(event.clientY - box.top + 12, 220) }); setHoveredProduction({ row, date: String(row.label) }); }} onMouseLeave={() => setHoveredProduction(null)}>{productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm transition-opacity group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} title={`${name}: ${value} kWh`} />; })}<span className="absolute bottom-[-20px] text-[8px] text-slate-400 sm:text-[9px]">{productionMode === 'day' ? String(row.label) : String(row.label).slice(8)}</span></div>)}</div>
-                    {hoveredProduction && <div className="pointer-events-none absolute z-30 min-w-56 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 shadow-xl" style={{ left: Math.min(tooltipPosition.x, 520), top: Math.min(tooltipPosition.y, 220) }}><div className="mb-2 border-b border-slate-100 pb-2 font-semibold">{productionMode === 'day' ? new Date(`${selectedProductionDay}T00:00:00`).toLocaleDateString('en-GB') : new Date(`${hoveredProduction.date}T00:00:00`).toLocaleDateString('en-GB')}</div>{productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key, color, name]) => <div key={key} className="flex items-center justify-between gap-5 py-1"><span className="flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />{name}</span><b>{Number(hoveredProduction.row[key]) || 0} kWh</b></div>)}</div>}
-                  </div>
-                </div>
-              </div>}
+              <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} />
             </div>
             {tableProduction.length > 0 && <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-              <table className="min-w-[640px] w-full border-collapse text-left text-[11px] sm:text-xs">
+              <table className="w-[720px] min-w-[720px] table-fixed border-collapse text-left text-[11px] sm:w-full sm:min-w-[640px] sm:table-auto sm:text-xs">
                 <caption className="sr-only">Production chart data</caption>
                 <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-500">
                   <tr>
@@ -597,6 +580,43 @@ export const DashboardView: React.FC = () => {
 function PanelIcon({ icon }: { icon: React.ReactNode }) {
   return <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">{icon}</div>;
 }
+
+const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hiddenSeries, axisMax, axisTicks }: {
+  rows: any[];
+  series: readonly (readonly [string, string, string])[];
+  hiddenSeries: string[];
+  axisMax: number;
+  axisTicks: number[];
+}) {
+  const [zoom, setZoom] = useState(1);
+  const zoomFrame = useRef<number | null>(null);
+  const handleWheel = (event: React.WheelEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (zoomFrame.current !== null) return;
+    const direction = event.deltaY < 0 ? 0.1 : -0.1;
+    zoomFrame.current = window.requestAnimationFrame(() => {
+      setZoom(current => Math.min(2.5, Math.max(1, Number((current + direction).toFixed(2)))));
+      zoomFrame.current = null;
+    });
+  };
+  if (rows.length === 0) return <div className="grid h-56 place-items-center text-xs text-slate-400">No production data for this period</div>;
+  const visibleSeries = series.filter(([key]) => !hiddenSeries.includes(key));
+  return <div className="w-full overflow-x-auto overflow-y-hidden overscroll-none" onWheelCapture={handleWheel}>
+    <div className="w-full" style={{ minWidth: rows.length > 12 ? 720 : undefined }}>
+      <div className="relative h-[360px] min-w-[720px] overflow-visible border-b border-l border-slate-200 pl-10 pb-8 sm:h-96 sm:pl-12" style={{ overscrollBehavior: 'none', touchAction: 'none' }}>
+        <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">kWh</span>
+        {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-10 -top-2 w-8 text-right text-[10px] leading-4 text-slate-400">{tick}</span></div>)}
+        <div className="relative flex h-full gap-1 px-1 pt-2 sm:gap-2" style={{ width: `${zoom * 100}%` }}>
+          {rows.map(row => <div key={row.label} className="group flex h-full min-w-0 flex-1 items-end justify-center gap-px sm:gap-0.5">
+            {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} title={`${name}: ${value} kWh`} />; })}
+            <span className="absolute bottom-[-20px] text-[8px] text-slate-400 sm:text-[9px]">{String(row.label).slice(8)}</span>
+          </div>)}
+        </div>
+      </div>
+    </div>
+  </div>;
+});
 
 function HeroMetric({ label, value, accent = 'text-white' }: { label: string; value: string; accent?: string }) {
   return (

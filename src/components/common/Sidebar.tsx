@@ -19,6 +19,7 @@ import {
   PackageCheck,
   CheckSquare,
   Activity,
+  AlertTriangle,
   Flame,
   UserCheck,
   FileSpreadsheet,
@@ -69,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
   return (
     <aside
-      className={`app-sidebar w-64 bg-white border-r border-slate-200 flex flex-col shrink-0 select-none overflow-hidden ${isOpen ? 'is-open' : ''}`}
+      className={`app-sidebar w-64 bg-white border-r border-slate-200 flex flex-col shrink-0 overflow-hidden ${isOpen ? 'is-open' : ''}`}
     >
       <div className="shrink-0 p-4 border-b border-slate-100 bg-slate-50/60">
         <div className="flex min-h-8 items-center justify-between gap-2 mb-3">
@@ -187,6 +188,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               {openSections.reports && <div className="space-y-0.5">
                 {hasPermission('supplier_import.view') && <button onClick={() => setActiveView('supplier')} className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeView === 'supplier' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><Truck className="w-3.5 h-3.5 text-slate-400" /><span>Supplier Import</span></button>}
                 {(hasPermission('traceability.view') || isCeo) && <button onClick={() => setActiveView('traceability')} className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeView === 'traceability' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><GitMerge className="w-3.5 h-3.5 text-slate-400" /><span>Genealogy</span></button>}
+                {(hasPermission('traceability.view') || hasPermission('supplier_import.view') || hasPermission('scrap.view') || isCeo) && <button onClick={() => setActiveView('issues')} className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeView === 'issues' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><AlertTriangle className="w-3.5 h-3.5 text-slate-400" /><span>Issues &amp; Errors</span></button>}
                 {hasPermission('scrap.view') && <button onClick={() => setActiveView('scrap')} className={`w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${activeView === 'scrap' ? 'bg-red-700 text-white shadow-xs' : 'text-slate-600 hover:bg-red-50 hover:text-red-800'}`}><Flame className="w-3.5 h-3.5 text-red-500" /><span>Damage</span></button>}
               </div>}
             </>

@@ -71,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenNavigation, onToggleSideba
 
   return (
     <header className="app-header min-h-16 bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs px-4 sm:px-6">
-      <div className="mx-auto flex min-h-16 w-full max-w-[1600px] flex-wrap items-center gap-2 sm:gap-4 lg:gap-6">
+      <div className="mx-auto flex min-h-16 w-full max-w-[1600px] flex-nowrap items-center gap-1.5 sm:gap-4 lg:gap-6">
         <button
           type="button"
           onClick={isSidebarOpen ? onToggleSidebar : onOpenNavigation}
@@ -86,36 +86,40 @@ export const Header: React.FC<HeaderProps> = ({ onOpenNavigation, onToggleSideba
           disabled={!canGoBack}
           aria-label="Go back to the previous page"
           title="Go back to the previous page"
-          className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 px-2.5 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35 sm:px-3"
         >
           <ArrowLeft className="h-4 w-4" />
-          <span className="text-xs font-semibold">Back</span>
+          <span className="hidden text-xs font-semibold sm:inline">Back</span>
         </button>
-        <div className="header-search order-last flex w-full min-w-0 flex-1 md:order-none md:max-w-2xl lg:max-w-3xl">
-          <form onSubmit={handleSearch} className="relative w-full">
-          <input
-            type="text"
-            value={quickSearchQuery}
-            onChange={e => setQuickSearchQuery(e.target.value)}
-            placeholder="Search serial or scan..."
-            className="h-10 w-full min-w-0 pl-9 pr-[7.25rem] text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all text-slate-800 placeholder-slate-400 font-sans"
-          />
-          <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-3" />
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            title="Scan for Genealogy"
-            aria-label="Scan a genealogy identifier"
-            className="absolute right-[4.75rem] top-1.5 flex h-7 w-7 items-center justify-center rounded border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        <div className="header-search flex min-w-0 flex-1 md:max-w-2xl lg:max-w-3xl">
+          <form
+            onSubmit={handleSearch}
+            className="flex h-10 w-full min-w-0 items-center rounded-lg border border-slate-200 bg-slate-50 focus-within:ring-2 focus-within:ring-emerald-500"
           >
-            <Camera className="h-4 w-4" />
-          </button>
-          <button
-            type="submit"
-            className="absolute right-1.5 top-1.5 h-7 px-2.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded transition-colors"
-          >
-            Trace ↵
-          </button>
+            <input
+              type="text"
+              value={quickSearchQuery}
+              onChange={e => setQuickSearchQuery(e.target.value)}
+              placeholder="Search serial or scan..."
+              className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-xs text-slate-800 placeholder-slate-400 focus:bg-transparent focus:outline-none focus:ring-0 font-sans"
+            />
+            <button
+              type="submit"
+              aria-label="Search traceability"
+              title="Search traceability"
+              className="flex h-full w-10 shrink-0 items-center justify-center text-slate-600 transition-colors hover:bg-slate-100"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              title="Scan for Genealogy"
+              aria-label="Scan a genealogy identifier"
+              className="flex h-full w-10 shrink-0 items-center justify-center rounded-r-lg text-slate-600 transition-colors hover:bg-slate-100"
+            >
+              <Camera className="h-4 w-4" />
+            </button>
           </form>
         </div>
 

@@ -29,6 +29,7 @@ const SupplierImportView = lazy(() => import('./components/supplier/SupplierImpo
 const InventoryView = lazy(() => import('./components/inventory/InventoryView').then(module => ({ default: module.InventoryView })));
 const IssuedView = lazy(() => import('./components/issued/IssuedView').then(module => ({ default: module.IssuedView })));
 const TraceabilityView = lazy(() => import('./components/traceability/TraceabilityView').then(module => ({ default: module.TraceabilityView })));
+const IssuesErrorsView = lazy(() => import('./components/issues/IssuesErrorsView').then(module => ({ default: module.IssuesErrorsView })));
 const QuarantineView = lazy(() => import('./components/quarantine/QuarantineView').then(module => ({ default: module.QuarantineView })));
 const ProductConfiguratorView = lazy(() => import('./components/products/ProductConfiguratorView').then(module => ({ default: module.ProductConfiguratorView })));
 const RackShellConfiguratorView = lazy(() => import('./components/products/RackShellConfiguratorView').then(module => ({ default: module.RackShellConfiguratorView })));
@@ -119,6 +120,10 @@ const AppContent: React.FC = () => {
         return (hasPermission('inventory_batteries.view') || hasPermission('inventory_racks.view') || hasPermission('warehouse.view') || isCeo) ? <IssuedView /> : <CEOMonitoringView />;
       case 'traceability':
         return <TraceabilityView />;
+      case 'issues':
+        return (hasPermission('traceability.view') || hasPermission('supplier_import.view') || hasPermission('scrap.view') || isCeo)
+          ? <IssuesErrorsView />
+          : <CEOMonitoringView />;
       case 'quarantine':
         return <QuarantineView />;
       case 'scrap':
@@ -143,7 +148,7 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="app-shell flex flex-col h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900 antialiased select-none">
+    <div className="app-shell flex flex-col h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900 antialiased">
       <div className="flex flex-1 overflow-hidden">
         {sidebarOpen && <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} />}
         {mobileNavOpen && sidebarOpen && (
