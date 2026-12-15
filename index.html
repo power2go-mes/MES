@@ -27,7 +27,19 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
+          const reportRegistrationError = error => {
+            console.error('Service worker registration failed:', error);
+            window.dispatchEvent(new Event('p2g-service-worker-error'));
+          };
+          navigator.serviceWorker.register('/sw.js').then(registration => {
+            const installingWorker = registration.installing;
+            if (!installingWorker) return;
+            installingWorker.addEventListener('statechange', () => {
+              if (installingWorker.state === 'redundant' && !registration.active) {
+                reportRegistrationError(new Error('Service worker installation failed.'));
+              }
+            });
+          }).catch(reportRegistrationError);
         });
       }
     </script>

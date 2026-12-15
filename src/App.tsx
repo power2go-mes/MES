@@ -40,7 +40,7 @@ const WarehouseView = lazy(() => import('./components/warehouse/WarehouseView').
 const SoldView = lazy(() => import('./components/sold/SoldView').then(module => ({ default: module.SoldView })));
 
 const AppContent: React.FC = () => {
-  const { activeView, setActiveView, sidebarOpen, setSidebarOpen, notifications, dismissNotification } = useApp();
+  const { activeView, setActiveView, sidebarOpen, setSidebarOpen, notifications, dismissNotification, addNotification } = useApp();
   const { isAuthenticated, authLoading, currentUser, hasPermission } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -57,6 +57,17 @@ const AppContent: React.FC = () => {
     const timer = window.setInterval(cleanup, APP_CACHE_RETENTION_MS);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    const handleServiceWorkerError = () => {
+      addNotification(
+        'warning',
+        'Offline support unavailable',
+        'MES still works online, but the app may not open without a network connection.'
+      );
+    };
+    window.addEventListener('p2g-service-worker-error', handleServiceWorkerError);
+    return () => window.removeEventListener('p2g-service-worker-error', handleServiceWorkerError);
+  }, [addNotification]);
   const openSidebar = () => {
     setSidebarOpen(true);
     setMobileNavOpen(true);
@@ -221,10 +232,39 @@ const AppContent: React.FC = () => {
   );
 };
 
+const NetworkStatusBanner: React.FC = () => {
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+
+  useEffect(() => {
+    const updateNetworkStatus = () => setIsOnline(navigator.onLine);
+    updateNetworkStatus();
+    window.addEventListener('online', updateNetworkStatus);
+    window.addEventListener('offline', updateNetworkStatus);
+    return () => {
+      window.removeEventListener('online', updateNetworkStatus);
+      window.removeEventListener('offline', updateNetworkStatus);
+    };
+  }, []);
+
+  if (isOnline) return null;
+
+  return (
+    <div
+      className="fixed left-1/2 top-3 z-[60] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-center text-xs font-semibold text-amber-900 shadow-lg"
+      style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
+      role="status"
+      aria-live="polite"
+    >
+      You are offline. MES production data and changes require an internet connection.
+    </div>
+  );
+};
+
 export default function App() {
   return (
     <AuthProvider>
       <AppProvider>
+        <NetworkStatusBanner />
         <AppContent />
       </AppProvider>
     </AuthProvider>
