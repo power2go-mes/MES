@@ -28,6 +28,16 @@ import { getControllerInventoryBucket } from '../lib/inventoryStatus';
 import { readDashboardStatsCache, writeDashboardStatsCache } from '../lib/appCacheCleanup';
 import { mergeLocalHandoverMetadata } from '../lib/issuance';
 
+// Production charts use the operator's local calendar day.  Do not derive a
+// day key with toISOString(): in UTC+ timezones, records created after local
+// midnight otherwise land on the previous chart day.
+const localDateKey = (value: Date): string => {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const columnAliases: Record<string, string> = {
   bmsConfig: 'bms_config_json',
   bmuConfig: 'bmu_config_json',
@@ -1438,12 +1448,14 @@ export const api = {
         const date = new Date();
         date.setHours(0, 0, 0, 0);
         date.setDate(date.getDate() - (365 - index));
-        return date.toISOString().slice(0, 10);
+        return localDateKey(date);
       });
       const moduleTrendCounts = new Map<string, Map<string, number>>();
       const batteryTrendCounts = new Map<string, Map<string, number>>();
       (liveModules || []).forEach((module: any) => {
-        const day = String(module.created_at || '').slice(0, 10);
+        const createdAt = new Date(module.created_at || '');
+        if (Number.isNaN(createdAt.getTime())) return;
+        const day = localDateKey(createdAt);
         const type = String(module.module_type || '8S').toUpperCase() === '12S' ? '12S' : '8S';
         if (!trendDays.includes(day)) return;
         const values = moduleTrendCounts.get(day) || new Map<string, number>();
@@ -1451,7 +1463,9 @@ export const api = {
         moduleTrendCounts.set(day, values);
       });
       (liveBatteries || []).forEach((battery: any) => {
-        const day = String(battery.created_at || '').slice(0, 10);
+        const createdAt = new Date(battery.created_at || '');
+        if (Number.isNaN(createdAt.getTime())) return;
+        const day = localDateKey(createdAt);
         const status = String(battery.status || '').toUpperCase();
         const name = battery.product_templates?.name || 'Unnamed Pack';
         if (!trendDays.includes(day)) return;
@@ -1468,9 +1482,9 @@ export const api = {
         series: Array.from(livePackCounts.keys()).map(name => ({ name, value: batteryTrendCounts.get(label)?.get(name) || 0 })),
       }));
       const dailyProductionTrend = trendDays.map(label => {
-        const modulesForDay = (liveModules || []).filter((module: any) => String(module.created_at || '').slice(0, 10) === label);
-        const batteriesForDay = (liveBatteries || []).filter((battery: any) => String(battery.created_at || '').slice(0, 10) === label);
-        const racksForDay = (liveRacks || []).filter((rack: any) => String(rack.created_at || '').slice(0, 10) === label);
+        const modulesForDay = (liveModules || []).filter((module: any) => { const date = new Date(module.created_at || ''); return !Number.isNaN(date.getTime()) && localDateKey(date) === label; });
+        const batteriesForDay = (liveBatteries || []).filter((battery: any) => { const date = new Date(battery.created_at || ''); return !Number.isNaN(date.getTime()) && localDateKey(date) === label; });
+        const racksForDay = (liveRacks || []).filter((rack: any) => { const date = new Date(rack.created_at || ''); return !Number.isNaN(date.getTime()) && localDateKey(date) === label; });
         return {
           label,
           moduleAssembly: modulesForDay.length,
@@ -1483,12 +1497,12 @@ export const api = {
       const moduleHourlyCounts = new Map<string, { total: number; welded: number }>();
       const batteryHourlyCounts = new Map<string, { total: number; kwh: number }>();
       const rackHourlyCounts = new Map<string, number>();
-      (liveModules || []).forEach((module: any) => { const value = new Date(module.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = moduleHourlyCounts.get(key) || { total: 0, welded: 0 }; current.total += 1; if (module.welding_result_json?.status) current.welded += 1; moduleHourlyCounts.set(key, current); });
-      (liveBatteries || []).forEach((battery: any) => { const value = new Date(battery.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; const current = batteryHourlyCounts.get(key) || { total: 0, kwh: 0 }; current.total += 1; current.kwh += Number(battery.product_templates?.capacity_kwh || 0); batteryHourlyCounts.set(key, current); });
-      (liveRacks || []).forEach((rack: any) => { const value = new Date(rack.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${value.toISOString().slice(0, 10)}:${value.getHours()}`; rackHourlyCounts.set(key, (rackHourlyCounts.get(key) || 0) + 1); });
+      (liveModules || []).forEach((module: any) => { const value = new Date(module.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${localDateKey(value)}:${value.getHours()}`; const current = moduleHourlyCounts.get(key) || { total: 0, welded: 0 }; current.total += 1; if (module.welding_result_json?.status) current.welded += 1; moduleHourlyCounts.set(key, current); });
+      (liveBatteries || []).forEach((battery: any) => { const value = new Date(battery.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${localDateKey(value)}:${value.getHours()}`; const current = batteryHourlyCounts.get(key) || { total: 0, kwh: 0 }; current.total += 1; current.kwh += Number(battery.product_templates?.capacity_kwh || 0); batteryHourlyCounts.set(key, current); });
+      (liveRacks || []).forEach((rack: any) => { const value = new Date(rack.created_at || ''); if (Number.isNaN(value.getTime())) return; const key = `${localDateKey(value)}:${value.getHours()}`; rackHourlyCounts.set(key, (rackHourlyCounts.get(key) || 0) + 1); });
       const productionHourlyTrend = Array.from({ length: 366 * 24 }, (_, index) => {
         const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - 365 + Math.floor(index / 24)); date.setHours(index % 24);
-        const label = date.toISOString().slice(0, 10); const hour = date.getHours();
+        const label = localDateKey(date); const hour = date.getHours();
         const modulesForHour = moduleHourlyCounts.get(`${label}:${hour}`) || { total: 0, welded: 0 }; const batteriesForHour = batteryHourlyCounts.get(`${label}:${hour}`) || { total: 0, kwh: 0 };
         return { label, hour, moduleAssembly: modulesForHour.total, laserWelding: modulesForHour.welded, packAssembled: batteriesForHour.total, rackAssembled: rackHourlyCounts.get(`${label}:${hour}`) || 0, kwh: batteriesForHour.kwh };
       });

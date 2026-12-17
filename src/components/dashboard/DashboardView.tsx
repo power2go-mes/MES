@@ -9,6 +9,8 @@ import {
   Sparkles, Zap,
 } from 'lucide-react';
 
+const localDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
 const pipeline = [
   ['01', 'Receiving', 'supplier'], ['02', 'Cell testing', 'production'],
   ['03', 'Cell matching', 'production'], ['04', 'Module build', 'production'],
@@ -31,9 +33,9 @@ export const DashboardView: React.FC = () => {
   const [hoveredTrend, setHoveredTrend] = useState<{ label: string; value: number } | null>(null);
   const [moduleDailyTarget, setModuleDailyTarget] = useState(() => Number(window.localStorage.getItem('p2g_module_daily_target_v2') || 20));
   const [hiddenProductionSeries, setHiddenProductionSeries] = useState<string[]>([]);
-  const [selectedProductionMonth, setSelectedProductionMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [selectedProductionMonth, setSelectedProductionMonth] = useState(() => localDateKey(new Date()).slice(0, 7));
   const [productionMode, setProductionMode] = useState<'month' | 'day'>('month');
-  const [selectedProductionDay, setSelectedProductionDay] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedProductionDay, setSelectedProductionDay] = useState(() => localDateKey(new Date()));
   const productionChartRef = useRef<HTMLDivElement>(null);
   const requestVersion = useRef(0);
 
@@ -255,7 +257,7 @@ export const DashboardView: React.FC = () => {
   const monthStart = new Date(`${selectedProductionMonth}-01T00:00:00`); const monthDays = Number.isNaN(monthStart.getTime()) ? 0 : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
   const chartMonth = Array.from({ length: monthDays }, (_, index) => { const day = `${selectedProductionMonth}-${String(index + 1).padStart(2, '0')}`; const source = dailyProductionTrend.find((point: any) => String(point.label) === day) || {}; return { label: day, moduleAssembly: Number(source.moduleAssembly) || 0, laserWelding: Number(source.laserWelding) || 0, packAssembled: Number(source.packAssembled) || 0, rackAssembled: Number(source.rackAssembled) || 0, kwh: Number(source.kwh) || 0 }; });
   const chartProduction = productionMode === 'day' ? hourlyProduction : chartMonth;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateKey(new Date());
   const tableProduction = productionMode === 'day' ? chartProduction : chartProduction.filter((row: any) => selectedProductionMonth !== today.slice(0, 7) || String(row.label) <= today);
   const productionSeries = [
     ['moduleAssembly', '#1687D9', 'Module assembly'],
