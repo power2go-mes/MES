@@ -610,8 +610,8 @@ const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hidd
   return <div className="w-full overflow-x-auto overflow-y-hidden overscroll-none" onWheelCapture={handleWheel}>
     <div className="w-full" style={{ minWidth: rows.length > 12 ? 720 : undefined }}>
       <div className="relative h-[360px] min-w-[720px] overflow-visible border-b border-l border-slate-200 pl-10 pb-8 sm:h-96 sm:pl-12" style={{ overscrollBehavior: 'none', touchAction: 'none' }}>
-        <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">kWh</span>
-        {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-10 -top-2 w-8 text-right text-[10px] leading-4 text-slate-400">{tick}</span></div>)}
+        <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">Count / kWh</span>
+        {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-11 -top-2 w-9 text-right text-[10px] font-semibold leading-4 text-slate-500">{tick}</span></div>)}
         <div className="relative flex h-full gap-1 px-1 pt-2 sm:gap-2" style={{ width: `${zoom * 100}%` }}>
           {rows.map(row => {
             const rawLabel = String(row.label);
@@ -622,7 +622,7 @@ const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hidd
               {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm transition-opacity group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} />; })}
               {hoveredRow === rawLabel && <div className="pointer-events-none absolute bottom-2 left-1/2 z-20 min-w-44 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-left text-[10px] text-white shadow-lg">
                 <p className="mb-1 font-bold text-emerald-300">{isDate ? displayLabel : `${selectedDay} · ${displayLabel}`}{isToday ? ' · Today' : ''}</p>
-                {visibleSeries.map(([key, color, name]) => <p key={key} className="flex items-center justify-between gap-3"><span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />{name}</span><b>{Number(row[key]) || 0}</b></p>)}
+                {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; const unit = key === 'kwh' ? 'kWh' : value === 1 ? 'unit' : 'units'; return <p key={key} className="flex items-center justify-between gap-3"><span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />{name}</span><b>{value} {unit}</b></p>; })}
               </div>}
               <span className={`absolute bottom-[-20px] text-[8px] sm:text-[9px] ${isToday ? 'font-black text-emerald-700' : 'text-slate-400'}`}>{displayLabel}{isToday ? ' · Today' : ''}</span>
             </div>;
