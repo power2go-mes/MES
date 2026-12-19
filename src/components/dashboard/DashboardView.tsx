@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { jsPDF } from 'jspdf';
+import logoImg from '../../assets/power2go-logo.png';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../services/api';
 import { RetryState } from '../common/RetryState';
@@ -22,6 +23,7 @@ export const DashboardView: React.FC = () => {
   const [stats, setStats] = useState<any | null>(null);
   const [fastSummary, setFastSummary] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [range, setRange] = useState<'7D' | '30D'>('7D');
   const [trendKind, setTrendKind] = useState<'battery' | 'module'>('battery');
@@ -274,33 +276,67 @@ export const DashboardView: React.FC = () => {
   const kwhAxisTicks = Array.from({ length: kwhAxisMax / 10 + 1 }, (_, index) => index * 10);
   const exportProductionPdf = async () => {
     if (!productionChartRef.current) return;
+    setExportingPdf(true);
+    // Let React paint the loading state before generating the PDF.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 2800; canvas.height = 1440;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas is unavailable');
-      context.scale(2, 2);
-      context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = '#0f172a'; context.font = '700 28px Arial'; context.fillText(`Production · ${selectedProductionMonth}`, 48, 48);
-      const left = 72; const top = 90; const chartWidth = 1260; const chartHeight = 500;
-      context.strokeStyle = '#e2e8f0'; context.lineWidth = 1; context.fillStyle = '#94a3b8'; context.font = '12px Arial';
-      for (let line = 0; line <= 4; line += 1) { const y = top + chartHeight - (line / 4) * chartHeight; context.beginPath(); context.moveTo(left, y); context.lineTo(left + chartWidth, y); context.stroke(); context.fillText(String(Math.round(countMax * line / 4)), 24, y + 4); context.textAlign = 'right'; context.fillText(String(Math.round(kwhAxisMax * line / 4)), left + chartWidth + 42, y + 4); context.textAlign = 'left'; }
-      context.fillText('Units', 24, top - 18); context.textAlign = 'right'; context.fillText('kWh', left + chartWidth + 42, top - 18); context.textAlign = 'left';
-      const activeSeries = productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key));
-      const slot = chartWidth / Math.max(1, chartProduction.length); const barWidth = Math.max(3, Math.min(24, slot / Math.max(1, activeSeries.length + 2)));
-      chartProduction.forEach((row: any, index: number) => { const groupWidth = activeSeries.length * barWidth; const groupStart = left + index * slot + (slot - groupWidth) / 2; activeSeries.forEach(([key, color], seriesIndex) => { const value = Number(row[key]) || 0; const height = (value / (key === 'kwh' ? kwhAxisMax : countMax)) * chartHeight; context.fillStyle = color; context.fillRect(groupStart + seriesIndex * barWidth, top + chartHeight - height, barWidth - 2, height); }); context.fillStyle = '#64748b'; context.font = '11px Arial'; context.textAlign = 'center'; const label = /^\d{4}-\d{2}-\d{2}$/.test(String(row.label)) ? new Date(`${row.label}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : String(row.label); context.fillText(label, left + index * slot + slot / 2, top + chartHeight + 22); });
-      context.textAlign = 'left'; let legendX = left; const legendY = top + chartHeight + 58; context.font = '12px Arial'; activeSeries.forEach(([key, color, name]) => { context.fillStyle = color; context.fillRect(legendX, legendY - 10, 12, 12); context.fillStyle = '#475569'; context.fillText(name, legendX + 18, legendY); legendX += context.measureText(name).width + 46; });
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const margin = 10;
       const width = 297 - margin * 2;
-      const height = Math.min((canvas.height * width) / canvas.width, 190);
-      doc.setFontSize(16);
-      doc.text(`Production · ${selectedProductionMonth}`, margin, 12);
-      doc.addImage(canvas.toDataURL('image/png'), 'PNG', margin, 18, width, height);
+      const generatedAt = new Date().toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short' });
+      const monthLabel = new Date(`${selectedProductionMonth}-01T00:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const totals = chartProduction.reduce((sum: any, row: any) => ({ module: sum.module + Number(row.moduleAssembly || 0), welding: sum.welding + Number(row.laserWelding || 0), pack: sum.pack + Number(row.packAssembled || 0), rack: sum.rack + Number(row.rackAssembled || 0), kwh: sum.kwh + Number(row.kwh || 0) }), { module: 0, welding: 0, pack: 0, rack: 0, kwh: 0 });
+      const todayRow = chartProduction.find((row: any) => String(row.label) === today) || {};
+      const logoProperties = doc.getImageProperties(logoImg); const logoWidth = 56.25; const logoHeight = Math.min(16, logoWidth * (logoProperties.height / logoProperties.width));
+      doc.addImage(logoImg, 'PNG', (297 - logoWidth) / 2, 5, logoWidth, logoHeight, undefined, 'FAST');
+      doc.setTextColor('#0f172a'); doc.setFontSize(17); doc.text('Production Report', 148.5, 23, { align: 'center' });
+      doc.setFontSize(9); doc.setTextColor('#64748b'); doc.text(`${monthLabel}  |  Generated ${generatedAt}`, 148.5, 29, { align: 'center' });
+      doc.setFillColor('#f0fdf4'); doc.roundedRect(240, 35, 47, 14, 2, 2, 'F'); doc.setTextColor('#15803d'); doc.setFontSize(7); doc.text(`Today: ${Number(todayRow.kwh || 0)} kWh`, 263.5, 43, { align: 'center' });
+      const cardLabels = [['Modules', totals.module], ['Welded', totals.welding], ['Packs', totals.pack], ['Racks', totals.rack], ['Energy', `${totals.kwh} kWh`]] as const;
+      cardLabels.forEach(([label, value], index) => { const x = margin + index * 45; doc.setFillColor('#f8fafc'); doc.roundedRect(x, 35, 42, 14, 2, 2, 'F'); doc.setTextColor('#64748b'); doc.setFontSize(7); doc.text(label, x + 2, 40); doc.setTextColor('#0f172a'); doc.setFontSize(10); doc.text(String(value), x + 2, 46); });
+      const chartX = margin; const chartY = 68; const chartW = width; const chartH = 100;
+      const vectorSeries = productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key));
+      doc.setFontSize(7); doc.setDrawColor('#e2e8f0'); doc.setTextColor('#94a3b8');
+      for (let line = 0; line <= 5; line += 1) {
+        const y = chartY + chartH - (line / 5) * chartH;
+        doc.line(chartX, y, chartX + chartW, y);
+        doc.text(String(Math.round(axisMax * line / 5)), chartX + 2, y - 1);
+        doc.text(String(Math.round(kwhAxisMax * line / 5)), chartX + chartW - 2, y - 1, { align: 'right' });
+      }
+      doc.setTextColor('#64748b'); doc.text('Units', chartX + 2, chartY - 9); doc.text('kWh', chartX + chartW - 2, chartY - 9, { align: 'right' });
+      const vectorSlot = chartW / Math.max(1, chartProduction.length);
+      const vectorBarWidth = Math.max(1.2, Math.min(4, vectorSlot / Math.max(1, vectorSeries.length + 2)));
+      chartProduction.forEach((row: any, index: number) => {
+        const groupWidth = vectorSeries.length * vectorBarWidth;
+        const groupStart = chartX + index * vectorSlot + (vectorSlot - groupWidth) / 2;
+        vectorSeries.forEach(([key, color], seriesIndex) => {
+          const value = Number(row[key]) || 0;
+          const scaleMax = key === 'kwh' ? kwhAxisMax : axisMax;
+          const barHeight = (value / scaleMax) * chartH;
+          const hex = color.replace('#', '');
+          doc.setFillColor(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16));
+          if (barHeight > 0) doc.rect(groupStart + seriesIndex * vectorBarWidth, chartY + chartH - barHeight, vectorBarWidth - 0.35, barHeight, 'F');
+        });
+        const rawLabel = String(row.label);
+        const label = /^\d{4}-\d{2}-\d{2}$/.test(rawLabel) ? String(Number(rawLabel.slice(8))) : rawLabel;
+        doc.setTextColor('#64748b'); doc.setFontSize(6); doc.text(label, chartX + index * vectorSlot + vectorSlot / 2, chartY + chartH + 5, { align: 'center' });
+      });
+      let vectorLegendX = chartX; const vectorLegendY = chartY + chartH + 13;
+      vectorSeries.forEach(([key, color, name]) => { const hex = color.replace('#', ''); doc.setFillColor(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)); doc.rect(vectorLegendX, vectorLegendY - 3, 3, 3, 'F'); doc.setTextColor('#475569'); doc.text(name, vectorLegendX + 5, vectorLegendY); vectorLegendX += doc.getTextWidth(name) + 16; });
+      doc.setDrawColor('#cbd5e1'); doc.line(margin, 154, 287, 154);
+      
+      doc.addPage();
+      doc.setTextColor('#0f172a'); doc.setFontSize(15); doc.text(`Daily Production Detail · ${monthLabel}`, margin, 14);
+      const tableW = 260; const tableX = (297 - tableW) / 2; const tableY = 20; const rowH = 5.2; const columns = [tableX, tableX + 60, tableX + 105, tableX + 150, tableX + 195, tableX + 230, tableX + tableW];
+      doc.setFillColor('#0f766e'); doc.rect(tableX, tableY, tableW, 8, 'F'); doc.setTextColor('#ffffff'); doc.setFontSize(8); ['Date', 'Modules', 'Welding', 'Packs', 'Racks', 'kWh'].forEach((label, index) => doc.text(label, (columns[index] + columns[index + 1]) / 2, tableY + 5, { align: 'center' }));
+      chartProduction.forEach((row: any, index: number) => { const y = tableY + 8 + index * rowH; const label = /^\d{4}-\d{2}-\d{2}$/.test(String(row.label)) ? new Date(`${row.label}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : String(row.label); if (index % 2 === 0) { doc.setFillColor('#f8fafc'); doc.rect(tableX, y, tableW, rowH, 'F'); } doc.setDrawColor('#e2e8f0'); doc.line(tableX, y + rowH, tableX + tableW, y + rowH); doc.setTextColor('#334155'); doc.setFontSize(8); doc.text(label, (columns[0] + columns[1]) / 2, y + 3.5, { align: 'center' }); [row.moduleAssembly, row.laserWelding, row.packAssembled, row.rackAssembled, row.kwh].forEach((value: any, valueIndex: number) => doc.text(String(value || 0), (columns[valueIndex + 1] + columns[valueIndex + 2]) / 2, y + 3.5, { align: 'center' })); });
+      const tableBottom = tableY + 8 + chartProduction.length * rowH; doc.setDrawColor('#cbd5e1'); doc.rect(tableX, tableY, tableW, tableBottom - tableY); columns.slice(1, -1).forEach(column => doc.line(column, tableY, column, tableBottom));
       doc.save(`power2go-production-${selectedProductionMonth}.pdf`);
     } catch (error) {
       console.error('Production PDF export failed:', error);
       addNotification('error', 'Export failed', 'Unable to export the production graph. Please try again.');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -319,7 +355,7 @@ export const DashboardView: React.FC = () => {
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5">
-          <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center gap-1.5 pb-1 sm:w-auto sm:justify-end"><div className="flex shrink-0 rounded-md bg-slate-100 p-0.5">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded px-2 py-1 text-[9px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex shrink-0 items-center gap-1 text-[10px] font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="w-[132px] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="shrink-0 rounded-md bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
+          <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center gap-1.5 pb-1 sm:w-auto sm:justify-end"><div className="flex shrink-0 rounded-md bg-slate-100 p-0.5">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded px-2 py-1 text-[9px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex shrink-0 items-center gap-1 text-[10px] font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="w-[132px] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700" /></label><button type="button" disabled={exportingPdf} onClick={() => void exportProductionPdf()} className="shrink-0 rounded-md bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">{exportingPdf ? <span className="inline-flex items-center gap-1"><RefreshCw className="h-3 w-3 animate-spin" />Exporting...</span> : 'Export PDF'}</button></div>}>
             <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
               <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-2 pb-1">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
               <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} kwhAxisMax={kwhAxisMax} kwhAxisTicks={kwhAxisTicks} today={today} selectedDay={selectedProductionDay} />
