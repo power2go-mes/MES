@@ -318,7 +318,7 @@ export const DashboardView: React.FC = () => {
           <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
             <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
               <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-2 text-xs font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
-              <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} />
+              <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} today={today} selectedDay={selectedProductionDay} />
             </div>
             {tableProduction.length > 0 && <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-[720px] min-w-[720px] table-fixed border-collapse text-left text-[11px] sm:w-full sm:min-w-[640px] sm:table-auto sm:text-xs">
@@ -583,14 +583,17 @@ function PanelIcon({ icon }: { icon: React.ReactNode }) {
   return <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">{icon}</div>;
 }
 
-const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hiddenSeries, axisMax, axisTicks }: {
+const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hiddenSeries, axisMax, axisTicks, today, selectedDay }: {
   rows: any[];
   series: readonly (readonly [string, string, string])[];
   hiddenSeries: string[];
   axisMax: number;
   axisTicks: number[];
+  today: string;
+  selectedDay: string;
 }) {
   const [zoom, setZoom] = useState(1);
+  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
   const zoomFrame = useRef<number | null>(null);
   const handleWheel = (event: React.WheelEvent) => {
     event.preventDefault();
@@ -610,10 +613,20 @@ const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hidd
         <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">kWh</span>
         {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-10 -top-2 w-8 text-right text-[10px] leading-4 text-slate-400">{tick}</span></div>)}
         <div className="relative flex h-full gap-1 px-1 pt-2 sm:gap-2" style={{ width: `${zoom * 100}%` }}>
-          {rows.map(row => <div key={row.label} className="group flex h-full min-w-0 flex-1 items-end justify-center gap-px sm:gap-0.5">
-            {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} title={`${name}: ${value} kWh`} />; })}
-            <span className="absolute bottom-[-20px] text-[8px] text-slate-400 sm:text-[9px]">{String(row.label).slice(8)}</span>
-          </div>)}
+          {rows.map(row => {
+            const rawLabel = String(row.label);
+            const isDate = /^\d{4}-\d{2}-\d{2}$/.test(rawLabel);
+            const isToday = rawLabel === today;
+            const displayLabel = isDate ? new Date(`${rawLabel}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : rawLabel;
+            return <div key={row.label} className={`group relative flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t-md sm:gap-0.5 ${isToday ? 'bg-emerald-50/70 ring-1 ring-inset ring-emerald-200' : ''}`} onMouseEnter={() => setHoveredRow(rawLabel)} onMouseLeave={() => setHoveredRow(null)}>
+              {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm transition-opacity group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} />; })}
+              {hoveredRow === rawLabel && <div className="pointer-events-none absolute bottom-2 left-1/2 z-20 min-w-44 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-left text-[10px] text-white shadow-lg">
+                <p className="mb-1 font-bold text-emerald-300">{isDate ? displayLabel : `${selectedDay} · ${displayLabel}`}{isToday ? ' · Today' : ''}</p>
+                {visibleSeries.map(([key, color, name]) => <p key={key} className="flex items-center justify-between gap-3"><span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />{name}</span><b>{Number(row[key]) || 0}</b></p>)}
+              </div>}
+              <span className={`absolute bottom-[-20px] text-[8px] sm:text-[9px] ${isToday ? 'font-black text-emerald-700' : 'text-slate-400'}`}>{displayLabel}{isToday ? ' · Today' : ''}</span>
+            </div>;
+          })}
         </div>
       </div>
     </div>
