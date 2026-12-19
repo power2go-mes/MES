@@ -266,9 +266,12 @@ export const DashboardView: React.FC = () => {
     ['rackAssembled', '#16A34A', 'Rack assembled'],
     ['kwh', '#7046C8', 'kWh'],
   ] as const;
-  const groupedMax = Math.max(1, ...chartProduction.map((row: any) => Math.max(...productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key)).map(([key]) => Number(row[key]) || 0))));
-  const axisMax = Math.max(10, Math.ceil(groupedMax / 10) * 10);
+  const countMax = Math.max(1, ...chartProduction.map((row: any) => Math.max(...productionSeries.filter(([key]) => key !== 'kwh' && !hiddenProductionSeries.includes(key)).map(([key]) => Number(row[key]) || 0), 0)));
+  const kwhMax = Math.max(1, ...chartProduction.map((row: any) => Number(row.kwh) || 0));
+  const axisMax = Math.max(10, Math.ceil(countMax / 10) * 10);
+  const kwhAxisMax = Math.max(10, Math.ceil(kwhMax / 10) * 10);
   const axisTicks = Array.from({ length: axisMax / 10 + 1 }, (_, index) => index * 10);
+  const kwhAxisTicks = Array.from({ length: kwhAxisMax / 10 + 1 }, (_, index) => index * 10);
   const exportProductionPdf = async () => {
     if (!productionChartRef.current) return;
     try {
@@ -281,10 +284,10 @@ export const DashboardView: React.FC = () => {
       context.fillStyle = '#0f172a'; context.font = '700 28px Arial'; context.fillText(`Production · ${selectedProductionMonth}`, 48, 48);
       const left = 72; const top = 90; const chartWidth = 1260; const chartHeight = 500;
       context.strokeStyle = '#e2e8f0'; context.lineWidth = 1; context.fillStyle = '#64748b'; context.font = '12px Arial';
-      for (let line = 0; line <= 4; line += 1) { const y = top + chartHeight - (line / 4) * chartHeight; context.beginPath(); context.moveTo(left, y); context.lineTo(left + chartWidth, y); context.stroke(); context.fillText(String(Math.round(groupedMax * line / 4)), 24, y + 4); }
+      for (let line = 0; line <= 4; line += 1) { const y = top + chartHeight - (line / 4) * chartHeight; context.beginPath(); context.moveTo(left, y); context.lineTo(left + chartWidth, y); context.stroke(); context.fillText(String(Math.round(countMax * line / 4)), 24, y + 4); }
       const activeSeries = productionSeries.filter(([key]) => !hiddenProductionSeries.includes(key));
       const slot = chartWidth / Math.max(1, groupedProduction.length); const barWidth = Math.max(3, Math.min(24, slot / Math.max(1, activeSeries.length + 2)));
-      chartProduction.forEach((row: any, index: number) => { const groupWidth = activeSeries.length * barWidth; const groupStart = left + index * slot + (slot - groupWidth) / 2; activeSeries.forEach(([key, color], seriesIndex) => { const value = Number(row[key]) || 0; const height = (value / groupedMax) * chartHeight; context.fillStyle = color; context.fillRect(groupStart + seriesIndex * barWidth, top + chartHeight - height, barWidth - 2, height); }); context.fillStyle = '#64748b'; context.font = '11px Arial'; context.textAlign = 'center'; context.fillText(String(row.label).slice(5), left + index * slot + slot / 2, top + chartHeight + 22); });
+      chartProduction.forEach((row: any, index: number) => { const groupWidth = activeSeries.length * barWidth; const groupStart = left + index * slot + (slot - groupWidth) / 2; activeSeries.forEach(([key, color], seriesIndex) => { const value = Number(row[key]) || 0; const height = (value / (key === 'kwh' ? kwhAxisMax : countMax)) * chartHeight; context.fillStyle = color; context.fillRect(groupStart + seriesIndex * barWidth, top + chartHeight - height, barWidth - 2, height); }); context.fillStyle = '#64748b'; context.font = '11px Arial'; context.textAlign = 'center'; context.fillText(String(row.label).slice(5), left + index * slot + slot / 2, top + chartHeight + 22); });
       context.textAlign = 'left'; let legendX = left; const legendY = top + chartHeight + 58; context.font = '12px Arial'; activeSeries.forEach(([key, color, name]) => { context.fillStyle = color; context.fillRect(legendX, legendY - 10, 12, 12); context.fillStyle = '#475569'; context.fillText(name, legendX + 18, legendY); legendX += context.measureText(name).width + 46; });
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
       const margin = 10;
@@ -315,22 +318,22 @@ export const DashboardView: React.FC = () => {
 
         {/* Production Rhythm & Inventory Composition */}
         <section className="grid grid-cols-1 gap-5">
-          <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end"><button type="button" aria-label="Refresh production chart" onClick={() => void loadStats()} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} /></button><div className="flex rounded-lg bg-slate-100 p-1">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded-md px-2.5 py-1 text-[10px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex items-center gap-2 text-xs font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
+          <Panel eyebrow="Production" title="Production" action={<div className="flex w-full flex-wrap items-center gap-1.5 pb-1 sm:w-auto sm:justify-end"><div className="flex shrink-0 rounded-md bg-slate-100 p-0.5">{(['month', 'day'] as const).map(mode => <button key={mode} type="button" onClick={() => setProductionMode(mode)} className={`rounded px-2 py-1 text-[9px] font-bold capitalize ${productionMode === mode ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'}`}>{mode}</button>)}</div><label className="flex shrink-0 items-center gap-1 text-[10px] font-semibold text-slate-500"><span>{productionMode === 'day' ? 'Date' : 'Month'}</span><input aria-label={productionMode === 'day' ? 'Production date' : 'Production month'} type={productionMode === 'day' ? 'date' : 'month'} value={productionMode === 'day' ? selectedProductionDay : selectedProductionMonth} onChange={event => productionMode === 'day' ? setSelectedProductionDay(event.target.value) : setSelectedProductionMonth(event.target.value)} className="w-[132px] rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[10px] font-semibold text-slate-700" /></label><button type="button" onClick={() => void exportProductionPdf()} className="shrink-0 rounded-md bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">Export PDF</button></div>}>
             <div ref={productionChartRef} className="mt-6 border-b border-slate-100 bg-white px-1 pb-3">
-              <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-2">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex items-center gap-2 text-xs font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
-              <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} today={today} selectedDay={selectedProductionDay} />
+              <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 px-2 pb-1">{productionSeries.map(([key, color, label]) => <button key={key} type="button" onClick={() => setHiddenProductionSeries(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold transition ${hiddenProductionSeries.includes(key) ? 'text-slate-400 line-through' : 'text-slate-600 hover:text-slate-900'}`}><i className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: hiddenProductionSeries.includes(key) ? '#cbd5e1' : color }} />{label}</button>)}</div>
+              <ProductionGraph rows={chartProduction} series={productionSeries} hiddenSeries={hiddenProductionSeries} axisMax={axisMax} axisTicks={axisTicks} kwhAxisMax={kwhAxisMax} kwhAxisTicks={kwhAxisTicks} today={today} selectedDay={selectedProductionDay} />
             </div>
-            {tableProduction.length > 0 && <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-[720px] min-w-[720px] table-fixed border-collapse text-left text-[11px] sm:w-full sm:min-w-[640px] sm:table-auto sm:text-xs">
+            {tableProduction.length > 0 && <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
+              <table className="w-full min-w-0 table-fixed border-collapse text-left text-[9px] sm:table-auto sm:text-xs">
                 <caption className="sr-only">Production chart data</caption>
                 <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="whitespace-nowrap px-3 py-2.5">{productionMode === 'day' ? 'Time' : 'Date'}</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">Module assembly</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">Laser welding</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">Pack assembled</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">Rack assembled</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">kWh</th>
+                    <th className="whitespace-nowrap px-1.5 py-2.5 sm:px-3">Module</th>
+                    <th className="whitespace-nowrap px-1.5 py-2.5 sm:px-3">Welding</th>
+                    <th className="whitespace-nowrap px-1.5 py-2.5 sm:px-3">Pack</th>
+                    <th className="whitespace-nowrap px-1.5 py-2.5 sm:px-3">Rack</th>
+                    <th className="whitespace-nowrap px-1.5 py-2.5 sm:px-3">kWh</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white text-slate-700">
@@ -583,17 +586,24 @@ function PanelIcon({ icon }: { icon: React.ReactNode }) {
   return <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">{icon}</div>;
 }
 
-const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hiddenSeries, axisMax, axisTicks, today, selectedDay }: {
+const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hiddenSeries, axisMax, axisTicks, kwhAxisMax, kwhAxisTicks, today, selectedDay }: {
   rows: any[];
   series: readonly (readonly [string, string, string])[];
   hiddenSeries: string[];
   axisMax: number;
   axisTicks: number[];
+  kwhAxisMax: number;
+  kwhAxisTicks: number[];
   today: string;
   selectedDay: string;
 }) {
   const [zoom, setZoom] = useState(1);
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
+  const updateTooltipPosition = (clientX: number, clientY: number) => setTooltipPosition({
+    x: Math.max(12, Math.min(window.innerWidth - 12, clientX)),
+    y: Math.max(12, Math.min(window.innerHeight - 12, clientY)),
+  });
   const zoomFrame = useRef<number | null>(null);
   const handleWheel = (event: React.WheelEvent) => {
     event.preventDefault();
@@ -610,21 +620,23 @@ const ProductionGraph = React.memo(function ProductionGraph({ rows, series, hidd
   return <div className="w-full overflow-x-auto overflow-y-hidden overscroll-none" onWheelCapture={handleWheel}>
     <div className="w-full" style={{ minWidth: rows.length > 12 ? 720 : undefined }}>
       <div className="relative h-[360px] min-w-[720px] overflow-visible border-b border-l border-slate-200 pl-10 pb-8 sm:h-96 sm:pl-12" style={{ overscrollBehavior: 'none', touchAction: 'none' }}>
-        <span className="pointer-events-none absolute left-1 top-0 text-[10px] font-semibold text-slate-400">Count / kWh</span>
-        {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute -left-11 -top-2 w-9 text-right text-[10px] font-semibold leading-4 text-slate-500">{tick}</span></div>)}
+        <span className="pointer-events-none absolute left-1 top-1 text-[10px] font-semibold text-slate-400">Units</span><span className="pointer-events-none absolute right-1 top-1 text-[10px] font-semibold text-slate-400">kWh</span>
+        {axisTicks.map(tick => <div key={tick} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100" style={{ bottom: `${8 + (tick / axisMax) * 88}%` }}><span className="absolute left-1 -top-2 z-10 w-7 bg-white/90 text-left text-[10px] font-medium leading-4 text-slate-400">{tick}</span></div>)}
+        {kwhAxisTicks.map(tick => <span key={`kwh-${tick}`} className="pointer-events-none absolute right-1 z-10 w-7 bg-white/90 text-right text-[10px] font-medium leading-4 text-slate-400" style={{ bottom: `${8 + (tick / kwhAxisMax) * 88}%` }}>{tick}</span>)}
         <div className="relative flex h-full gap-1 px-1 pt-2 sm:gap-2" style={{ width: `${zoom * 100}%` }}>
-          {rows.map(row => {
+          {rows.map((row, rowIndex) => {
             const rawLabel = String(row.label);
             const isDate = /^\d{4}-\d{2}-\d{2}$/.test(rawLabel);
             const isToday = rawLabel === today;
             const displayLabel = isDate ? new Date(`${rawLabel}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : rawLabel;
-            return <div key={row.label} className={`group relative flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t-md sm:gap-0.5 ${isToday ? 'bg-emerald-50/70 ring-1 ring-inset ring-emerald-200' : ''}`} onMouseEnter={() => setHoveredRow(rawLabel)} onMouseLeave={() => setHoveredRow(null)}>
-              {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm transition-opacity group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / axisMax) * 100)}%`, backgroundColor: color }} />; })}
-              {hoveredRow === rawLabel && <div className="pointer-events-none absolute bottom-2 left-1/2 z-20 min-w-44 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-left text-[10px] text-white shadow-lg">
-                <p className="mb-1 font-bold text-emerald-300">{isDate ? displayLabel : `${selectedDay} · ${displayLabel}`}{isToday ? ' · Today' : ''}</p>
+            const showLabel = rows.length <= 20 || rowIndex % 2 === 0 || isToday;
+            return <div key={row.label} className="group relative flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t-md sm:gap-0.5" onMouseEnter={() => setHoveredRow(rawLabel)} onMouseMove={event => updateTooltipPosition(event.clientX, event.clientY)} onTouchStart={event => { const touch = event.touches[0]; if (touch) { setHoveredRow(rawLabel); updateTooltipPosition(touch.clientX, touch.clientY); } }} onMouseLeave={() => setHoveredRow(null)}>
+              {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; const scaleMax = key === 'kwh' ? kwhAxisMax : axisMax; return <div key={key} className="relative h-full min-w-0 flex-1 rounded-t-sm transition-opacity group-hover:opacity-90" style={{ height: `${Math.max(value ? 2 : 0, (value / scaleMax) * 100)}%`, backgroundColor: color }} />; })}
+              {hoveredRow === rawLabel && <div className="pointer-events-none fixed z-50 w-52 max-w-[calc(100vw-24px)] rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-[10px] text-slate-700 shadow-xl" style={{ left: tooltipPosition.x, top: tooltipPosition.y, transform: 'translate(-50%, calc(-100% - 12px))' }}>
+                <p className="mb-1 font-bold text-emerald-700">{isDate ? displayLabel : `${selectedDay} · ${displayLabel}`}{isToday ? ' · Today' : ''}</p>
                 {visibleSeries.map(([key, color, name]) => { const value = Number(row[key]) || 0; const unit = key === 'kwh' ? 'kWh' : value === 1 ? 'unit' : 'units'; return <p key={key} className="flex items-center justify-between gap-3"><span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />{name}</span><b>{value} {unit}</b></p>; })}
               </div>}
-              <span className={`absolute bottom-[-20px] text-[8px] sm:text-[9px] ${isToday ? 'font-black text-emerald-700' : 'text-slate-400'}`}>{displayLabel}{isToday ? ' · Today' : ''}</span>
+              {showLabel && <span className={`absolute bottom-[-20px] whitespace-nowrap text-[8px] sm:text-[9px] ${isToday ? 'font-black text-emerald-700' : 'text-slate-400'}`}><span className="sm:hidden">{isDate ? Number(rawLabel.slice(8)) : displayLabel}</span><span className="hidden sm:inline">{displayLabel}</span>{isToday ? ' · Today' : ''}</span>}
             </div>;
           })}
         </div>
